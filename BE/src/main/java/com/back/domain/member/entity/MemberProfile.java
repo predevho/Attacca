@@ -14,7 +14,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -76,6 +78,11 @@ public class MemberProfile extends BaseEntity {
         this.instruments.clear();
         this.bio = null;
         this.profileImageKey = null;
+    }
+
+    /** 응답마다 순서가 달라지지 않도록 이름순으로 돌려준다. */
+    public List<Instrument> sortedInstruments() {
+        return instruments.stream().sorted(Comparator.comparing(Enum::name)).toList();
     }
 
     public void changeImage(String newKey) {

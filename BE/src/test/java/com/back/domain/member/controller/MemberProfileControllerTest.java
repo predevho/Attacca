@@ -2,25 +2,23 @@ package com.back.domain.member.controller;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.back.global.storage.metadata.FileMetadataRepository;
+import java.util.UUID;
+import com.back.support.TestFiles;
 import com.back.domain.member.entity.Instrument;
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
-import java.nio.charset.StandardCharsets;
+import com.back.support.TestLogin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,16 +33,19 @@ class MemberProfileControllerTest {
     private MockMvc mockMvc;
     @Autowired
     private MemberRepository memberRepository;
+    @Autowired FileMetadataRepository files;
     @Autowired
-    private JwtProvider jwtProvider;
+    private TestLogin testLogin;
 
+    private Long memberId;
     private String bearer;
 
     @BeforeEach
     void setUp() {
         Member member = memberRepository.save(
                 Member.createLocal("profileuser", "pw", "profile@attacca.com", "프로필유저"));
-        bearer = "Bearer " + jwtProvider.createAccessToken(member.getId(), Role.USER);
+        memberId = member.getId();
+        bearer = "Bearer " + testLogin.accessToken(member.getId());
     }
 
     @Test
@@ -122,11 +123,10 @@ class MemberProfileControllerTest {
 
     @Test
     void 이미지를_업로드하면_url을_돌려준다() throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", "얼굴.png", "image/png",
-                "img".getBytes(StandardCharsets.UTF_8));
+        Long file = uploaded("얼굴.png", "image/png");
 
-        mockMvc.perform(multipart(HttpMethod.PUT, "/api/members/me/profile/image")
-                        .file(file)
+        mockMvc.perform(put("/api/members/me/profile/image")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"uploadId\":" + file + "}")
                         .header("Authorization", bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.profileImageUrl").isNotEmpty());
@@ -134,11 +134,10 @@ class MemberProfileControllerTest {
 
     @Test
     void 이미지가_아닌_파일은_400() throws Exception {
-        MockMultipartFile pdf = new MockMultipartFile("file", "doc.pdf", "application/pdf",
-                "pdf".getBytes(StandardCharsets.UTF_8));
+        Long pdf = uploaded("doc.pdf", "application/pdf");
 
-        mockMvc.perform(multipart(HttpMethod.PUT, "/api/members/me/profile/image")
-                        .file(pdf)
+        mockMvc.perform(put("/api/members/me/profile/image")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"uploadId\":" + pdf + "}")
                         .header("Authorization", bearer))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.resultCode").value("400-02"));
@@ -146,10 +145,14 @@ class MemberProfileControllerTest {
 
     @Test
     void 선택지_목록은_악기_21종을_담는다() throws Exception {
-        mockMvc.perform(get("/api/members/profile-options").header("Authorization", bearer))
+        mockMvc.perform(get("/api/v1/public/profile-options"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.instruments.length()").value(Instrument.values().length))
                 .andExpect(jsonPath("$.data.instruments[0].code").value("VIOLIN"))
                 .andExpect(jsonPath("$.data.instruments[0].label").value("바이올린"));
+    }
+
+    private Long uploaded(String name, String contentType) {
+        return files.save(TestFiles.temporary("files/" + UUID.randomUUID(), name, contentType, 10L, memberId)).getId();
     }
 }

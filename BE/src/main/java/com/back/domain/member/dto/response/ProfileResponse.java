@@ -2,7 +2,6 @@ package com.back.domain.member.dto.response;
 
 import com.back.domain.member.entity.Instrument;
 import com.back.domain.member.entity.MemberProfile;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -15,10 +14,7 @@ public record ProfileResponse(List<Instrument> instruments, String bio, String p
 
     public static ProfileResponse from(MemberProfile profile, String profileImageUrl,
             boolean verified) {
-        List<Instrument> sorted = profile.getInstruments().stream()
-                .sorted(Comparator.comparing(Enum::name))
-                .toList();
-        return new ProfileResponse(sorted, profile.getBio(), profileImageUrl, verified);
+        return new ProfileResponse(profile.sortedInstruments(), profile.getBio(), profileImageUrl, verified);
     }
 
     /** 프로필 미생성 회원용 빈 기본값(404 대신 — FE가 편집 화면을 그리기 쉽다). 뱃지는 별개로 파생될 수 있다. */

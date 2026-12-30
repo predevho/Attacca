@@ -2,27 +2,31 @@ package com.back.domain.member.controller;
 
 import com.back.domain.member.dto.response.MemberIdentityResponse;
 import com.back.domain.member.dto.response.ProfileImageResponse;
-import com.back.domain.member.dto.response.ProfileOptionsResponse;
 import com.back.domain.member.dto.response.ProfileResponse;
 import com.back.domain.member.dto.request.UpdateProfileRequest;
+import com.back.domain.member.dto.request.WithdrawalRequest;
+import com.back.domain.member.dto.response.EmailCodeResponse;
 import com.back.domain.member.dto.request.UpdateNicknameRequest;
+import com.back.domain.member.dto.response.WithdrawalResponse;
+import com.back.domain.member.email.EmailCodeService;
 import com.back.domain.member.service.MemberProfileService;
+import com.back.domain.member.service.MemberWithdrawalService;
 import com.back.global.common.ApiResponse;
+import com.back.global.storage.upload.UploadIdRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.back.domain.member.dto.request.ChangePasswordRequest;
 import com.back.domain.member.dto.response.TokenPairResponse;
-import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 회원 프로필 API. 모두 인증 필요(기본 인가 규칙) — principal은 JWT의 회원 id(Long).
@@ -33,7 +37,8 @@ import org.springframework.web.multipart.MultipartFile;
 public class MemberProfileController {
 
     private final MemberProfileService memberProfileService;
-    private final com.back.domain.member.service.MemberWithdrawService memberWithdrawService;
+    private final MemberWithdrawalService withdrawalService;
+    private final EmailCodeService emailCodeService;
     private final com.back.domain.member.service.MemberPasswordService memberPasswordService;
 
     @GetMapping("/me")
@@ -53,8 +58,9 @@ public class MemberProfileController {
 
     @PostMapping("/me/onboarding")
     public ApiResponse<TokenPairResponse> completeOnboarding(@AuthenticationPrincipal Long memberId,
-            @Valid @RequestBody UpdateNicknameRequest request) {
-        return ApiResponse.success(memberProfileService.completeOnboarding(memberId, request));
+            @Valid @RequestBody UpdateNicknameRequest request,
+            @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return ApiResponse.success(memberProfileService.completeOnboarding(memberId, request, userAgent));
     }
 
     @GetMapping("/me/profile")
@@ -70,8 +76,8 @@ public class MemberProfileController {
 
     @PutMapping("/me/profile/image")
     public ApiResponse<ProfileImageResponse> updateProfileImage(@AuthenticationPrincipal Long memberId,
-            @RequestPart("file") MultipartFile file) {
-        return ApiResponse.success(memberProfileService.updateProfileImage(memberId, file));
+            @Valid @RequestBody UploadIdRequest request) {
+        return ApiResponse.success(memberProfileService.updateProfileImage(memberId, request.uploadId()));
     }
 
     /**
@@ -80,24 +86,24 @@ public class MemberProfileController {
      */
     @PutMapping("/me/password")
     public ApiResponse<TokenPairResponse> changePassword(@AuthenticationPrincipal Long memberId,
-            @Valid @RequestBody ChangePasswordRequest request) {
-        return ApiResponse.success(memberPasswordService.change(memberId, request));
+            @Valid @RequestBody ChangePasswordRequest request,
+            @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return ApiResponse.success(memberPasswordService.change(memberId, request, userAgent));
     }
 
     /**
-     * 회원 탈퇴. 되돌릴 수 없다. (DOMAIN-MEMBER-STATUTE §3.6)
-     *
-     * <p>이미 발급된 access 토큰은 만료(30분)까지 살아 있다. 로그아웃과 같은 절충으로,
-     * refresh 를 모두 철회해 재발급을 막는 것으로 끊는다.
+     * 탈퇴 신청. 모든 기기에서 바로 로그아웃되고, 7일 안에 로그인하면 취소할 수 있다. (DOMAIN-MEMBER-STATUTE §3.6)
      */
-    @DeleteMapping("/me")
-    public ApiResponse<Void> withdraw(@AuthenticationPrincipal Long memberId) {
-        memberWithdrawService.withdraw(memberId);
-        return ApiResponse.success();
+    @PostMapping("/me/withdrawal")
+    public ApiResponse<WithdrawalResponse> requestWithdrawal(@AuthenticationPrincipal Long memberId,
+            @Valid @RequestBody WithdrawalRequest request) {
+        return ApiResponse.success(withdrawalService.request(memberId, request));
     }
 
-    @GetMapping("/profile-options")
-    public ApiResponse<ProfileOptionsResponse> profileOptions() {
-        return ApiResponse.success(ProfileOptionsResponse.create());
+    /** 비밀번호가 없는 회원에게 탈퇴 확인 코드를 보낸다. */
+    @PostMapping("/me/withdrawal/code")
+    public ApiResponse<EmailCodeResponse> sendWithdrawalCode(@AuthenticationPrincipal Long memberId) {
+        emailCodeService.sendForWithdrawal(memberId);
+        return ApiResponse.success(EmailCodeResponse.sent());
     }
 }
