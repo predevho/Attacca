@@ -8,8 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
+import java.sql.SQLException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -105,8 +107,29 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.error.resultCode").value("400-01"));
     }
 
+    @Test
+    void unsupportedContentType_mapsTo415() throws Exception {
+        mockMvc.perform(post("/test/valid")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("bio"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.error.resultCode").value("415-01"));
+    }
+
+    // 모르는 제약 위반은 코드 잘못이므로 계속 500으로 남아야 한다.
+    @Test
+    void unknownConstraintViolation_staysServerError() throws Exception {
+        mockMvc.perform(get("/test/unknown-constraint"))
+                .andExpect(status().isInternalServerError());
+    }
+
     @RestController
     static class TestController {
+
+        @GetMapping("/test/unknown-constraint")
+        public void unknownConstraint() {
+            throw new DataIntegrityViolationException("제약 위반", new SQLException("not null", "23502"));
+        }
 
         @GetMapping("/test/business")
         public void business() {
