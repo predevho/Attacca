@@ -7,7 +7,6 @@ import com.back.domain.feed.repository.CommentRepository;
 import com.back.domain.feed.repository.IdCount;
 import com.back.domain.feed.repository.PostLikeRepository;
 import com.back.domain.feed.repository.PostRepository;
-import com.back.domain.member.dto.MemberDisplay;
 import com.back.domain.member.dto.PublicMemberDisplay;
 import com.back.domain.member.service.MemberQueryService;
 import com.back.global.common.PageResponse;
@@ -60,11 +59,11 @@ public class FeedPublicService {
                 ? Map.of() : toCountMap(commentRepository.countByPostIds(postIds));
 
         Set<Long> authorIds = posts.stream().map(Post::getAuthorId).collect(Collectors.toSet());
-        Map<Long, MemberDisplay> authors = memberQueryService.findDisplaysByIds(authorIds);
+        Map<Long, PublicMemberDisplay> authors = memberQueryService.findPublicDisplaysByIds(authorIds);
 
         return PageResponse.from(page.map(p -> new PublicPostSummary(
                 p.getId(),
-                PublicMemberDisplay.from(authors.get(p.getAuthorId())),
+                authors.get(p.getAuthorId()),
                 p.getContent(),
                 likeCounts.getOrDefault(p.getId(), 0L),
                 commentCounts.getOrDefault(p.getId(), 0L),

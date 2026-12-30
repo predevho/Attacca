@@ -1,6 +1,7 @@
 package com.back.domain.member.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -8,8 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.jwt.JwtProvider;
-import com.back.global.security.session.RefreshSessionStore;
+import com.back.support.TestLogin;
+import com.back.global.exception.BusinessException;
+import com.back.global.security.token.TokenIssuer;
+import com.back.support.TestMail;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +44,9 @@ class MemberPasswordChangeTest {
     private MockMvc mockMvc;
 
     @Autowired
+    private TestMail mail;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -50,25 +56,24 @@ class MemberPasswordChangeTest {
     private PasswordEncoder passwordEncoder;
 
     @Autowired
-    private JwtProvider jwtProvider;
+    private TestLogin testLogin;
 
     @Autowired
-    private RefreshSessionStore refreshSessionStore;
+    private TokenIssuer tokenIssuer;
 
     private Long signup(String loginId) throws Exception {
         mockMvc.perform(post("/api/auth/signup")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "loginId", loginId, "password", OLD,
-                                "email", loginId + "@attacca.test", "nickname", loginId,
+                                "emailTicket", mail.signupTicket(loginId + "@attacca.test"), "nickname", loginId,
                                 "agreedTerms", true, "agreedPrivacy", true))))
                 .andExpect(status().isOk());
         return memberRepository.findByLoginId(loginId).orElseThrow().getId();
     }
 
     private String tokenFor(Long memberId) {
-        return jwtProvider.createAccessToken(memberId,
-                memberRepository.findById(memberId).orElseThrow().getRole());
+        return testLogin.accessToken(memberId);
     }
 
     private org.springframework.test.web.servlet.ResultActions change(
@@ -93,6 +98,20 @@ class MemberPasswordChangeTest {
     }
 
     @Test
+    @DisplayName("현재 비밀번호를 열 번 틀리면 막고, 로그인은 막지 않는다")
+    void limitsWrongCurrentPassword() throws Exception {
+        Long id = signup("changer_limit");
+        for (int i = 0; i < 10; i++) {
+            change(id, "wrongpassword", NEW).andExpect(status().isBadRequest());
+        }
+
+        change(id, OLD, NEW).andExpect(status().isTooManyRequests());
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("loginId", "changer_limit", "password", OLD))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("부른 본인은 새 토큰을 받아 계속 쓸 수 있다")
     void returnsFreshTokens() throws Exception {
         // 전부 끊고 끝내면 비밀번호를 바꾼 사람이 자기도 튕겨 나간다.
@@ -110,12 +129,13 @@ class MemberPasswordChangeTest {
         // 비밀번호를 바꾸는 이유의 절반이 "남이 들어와 있을지 모른다" 인데,
         // 다른 기기를 끊지 않으면 바꾸나 마나다.
         Long id = signup("revoker01");
-        String otherDeviceSession = refreshSessionStore.create(id);
-        assertThat(refreshSessionStore.findMemberId(otherDeviceSession)).contains(id);
+        String otherDevice = tokenIssuer.issue(id, null).refreshToken();
 
-        change(id, OLD, NEW).andExpect(status().isOk());
+        String mine = objectMapper.readTree(change(id, OLD, NEW).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).at("/data/refreshSession").asText();
 
-        assertThat(refreshSessionStore.findMemberId(otherDeviceSession)).isEmpty();
+        assertThatThrownBy(() -> tokenIssuer.reissue(otherDevice)).isInstanceOf(BusinessException.class);
+        assertThat(tokenIssuer.reissue(mine).accessToken()).isNotBlank();
     }
 
     @Test

@@ -1,144 +1,126 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import { getBff, postBff, deleteBff } from '@/lib/api';
+import { useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { deleteBff, postBff, putBff, type BffResult } from '@/lib/api';
 import { ChatRoomHeader } from '@/components/chat/ChatRoomHeader';
 import { ChatRoomTimeline } from '@/components/chat/ChatRoomTimeline';
 import { MemberSearchInput } from '@/components/chat/MemberSearchInput';
-import { createChatSocket } from '@/lib/chat/stompClient';
-import { mergeMessages, sortByIdAsc, prependOlder, shouldStickToBottom } from '@/lib/chat/logic';
 import { MessageComposer } from '@/components/chat/MessageComposer';
+import { isGated, RoomGate } from '@/components/chat/RoomGate';
+import { confirmBlock } from '@/lib/block/confirmBlock';
+import { closeOutbox } from '@/lib/chat/outbox';
+import { useReadReceipt } from '@/lib/chat/useReadReceipt';
+import { useRoomMessages } from '@/lib/chat/useRoomMessages';
+import { useRequireMe } from '@/lib/auth/useRequireMe';
+import { LoadFailed } from '@/components/ui/LoadFailed';
+import { failureMessage } from '@/lib/failureMessage';
+import { useMoveFromHere } from '@/lib/navigation/useMoveFromHere';
+import { useReloadFromHere } from '@/lib/navigation/useReloadFromHere';
 import { PageContainer } from '@/components/layout/PageContainer';
-import type { Me } from '@/lib/feed/types';
-import type { ChatMessage, RoomDetail } from '@/lib/chat/types';
-
-// 이력 응답 타입(로컬): feed CursorPage와 동일 형태.
-type History = { items: ChatMessage[]; nextCursor: number | null };
+import type { MemberHit, RoomDetail } from '@/lib/chat/types';
 
 export default function ChatRoomPage() {
-  const router = useRouter();
+  const moveTo = useMoveFromHere();
+  const reload = useReloadFromHere();
   const params = useParams<{ id: string }>();
   const roomId = Number(params.id);
+  const { me, failed: identityFailed } = useRequireMe();
+  const myId = me?.id ?? null;
 
-  const [me, setMe] = useState<Me | null>(null);
-  const [room, setRoom] = useState<RoomDetail | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [notFound, setNotFound] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [connError, setConnError] = useState<string | null>(null);
-  // 더 불러올 과거가 있으면 커서, 없으면 null. BE 이력은 최신→과거라 이 값이 "위쪽" 커서다.
-  const [olderCursor, setOlderCursor] = useState<number | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [inviting, setInviting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const socketRef = useRef<ReturnType<typeof createChatSocket> | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // 다음 렌더에서 바닥으로 내릴지. 새 메시지를 받은 순간의 스크롤 위치로 판단해 둔다.
-  const stickRef = useRef(true);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const {
+    room, setRoom, refreshRoom, messages, outgoing, confirmedId, problem, offline,
+    olderCursor, loadingOlder, loadOlder, send, retry, discard,
+  } = useRoomMessages(roomId, myId, scrollRef);
+  useReadReceipt(roomId, myId, confirmedId, endRef);
 
-  // 최신 메시지 id로 읽음 처리(부수효과라 catch로 unhandled rejection 방어).
-  const markRead = useCallback((msgs: ChatMessage[]) => {
-    if (msgs.length === 0) return;
-    const last = msgs[msgs.length - 1].id;
-    postBff(`/api/bff/chat/rooms/${roomId}/read`, { lastReadMessageId: last }).catch(() => {});
-  }, [roomId]);
+  const [inviting, setInviting] = useState(false);
+  // 초대와 나가기는 한 번에 하나만 처리한다.
+  const [busy, setBusy] = useState(false);
+  const inviteRef = useRef<HTMLButtonElement | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** 방의 상태를 다시 읽지 못해 화면이 옛 것일 수 있다. */
+  const [stale, setStale] = useState(false);
+  // 방과 회원이 같을 때만 이어 쓴다.
+  const draftKey = `${myId}:${roomId}`;
+  const [draft, setDraft] = useState({ key: draftKey, text: '' });
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    getBff('/api/bff/me/identity').then((r) => { if (r.ok) setMe(r.data as Me); else router.push('/login'); });
-  }, [router]);
+  // 첫 메시지가 저장되면 요청이 될 수도, 바로 대화가 될 수도 있다. 어느 쪽인지 알 때까지 다음 것을 보내지 않는다.
+  const sendingFirst = room?.phase === 'NEW' && (messages.length > 0 || outgoing.some((entry) => entry.state === 'sending'));
 
-  useEffect(() => {
-    let cancelled = false;
-    let unsub: (() => void) | null = null;
-    const socket = createChatSocket();
-    socketRef.current = socket;
-
-    async function init() {
-      const detail = await getBff<RoomDetail>(`/api/bff/chat/rooms/${roomId}`);
-      if (cancelled) return;
-      if (!detail.ok) { setNotFound(true); return; }
-      setRoom(detail.data as RoomDetail);
-
-      const hist = await getBff<History>(`/api/bff/chat/rooms/${roomId}/messages`);
-      if (cancelled) return;
-      if (hist.ok) {
-        const page = hist.data as History;
-        const initial = sortByIdAsc(page.items);
-        setMessages(initial);
-        setOlderCursor(page.nextCursor);
-        stickRef.current = true; // 처음 열면 최신 대화가 보여야 한다
-        markRead(initial);
-      }
-
-      socket.connect({
-        onConnect: () => { setConnected(true); setConnError(null); },
-        onError: (m) => setConnError(m),
-      });
-      // 브로드캐스트 수신: 상태 업데이터는 순수하게 병합만, 읽음 처리는 업데이터 밖에서.
-      unsub = socket.subscribeRoom(roomId, (incoming: ChatMessage) => {
-        // 붙이기 전에 지금 위치를 봐 둔다. 붙인 뒤에는 이미 늘어난 높이라 판단할 수 없다.
-        const el = scrollRef.current;
-        stickRef.current = el == null || shouldStickToBottom(el);
-        setMessages((cur) => mergeMessages(cur, [incoming]));
-        markRead([incoming]);
-      });
-    }
-    init();
-
-    return () => { cancelled = true; if (unsub) unsub(); socket.disconnect(); setConnected(false); };
-  }, [roomId, markRead]);
-
-  // 바닥 고정. 이전 대화를 읽는 중이면 stickRef가 false라 건드리지 않는다.
-  useEffect(() => {
-    if (!stickRef.current) return;
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
-
-  async function loadOlder() {
-    if (olderCursor == null || loadingOlder) return;
-    setLoadingOlder(true);
-    const el = scrollRef.current;
-    const before = el ? el.scrollHeight - el.scrollTop : 0;
-
-    const r = await getBff<History>(`/api/bff/chat/rooms/${roomId}/messages?cursor=${olderCursor}`);
-    if (r.ok) {
-      const page = r.data as History;
-      stickRef.current = false; // 과거를 붙이는 중이다 — 바닥으로 끌어내리면 안 된다
-      setMessages((cur) => prependOlder(cur, page.items));
-      setOlderCursor(page.nextCursor);
-      // 위로 내용이 늘어난 만큼 보정하지 않으면 읽던 자리가 아래로 밀려난다.
-      requestAnimationFrame(() => {
-        const now = scrollRef.current;
-        if (now) now.scrollTop = now.scrollHeight - before;
-      });
-    }
-    setLoadingOlder(false);
-  }
-
-  function sendMessage(content: string) {
-    // 내가 보낸 것은 브로드캐스트로 돌아온다. 그때 바닥으로 따라가도록 표시해 둔다.
-    stickRef.current = true;
-    socketRef.current?.send(roomId, content);
-  }
-
-  async function invite(memberId: number) {
-    const r = await postBff<RoomDetail>(`/api/bff/chat/rooms/${roomId}/participants`, { memberIds: [memberId] });
+  async function invite(member: MemberHit) {
+    if (busy) return;
+    setBusy(true);
+    setActionError(null);
+    setNotice(null);
+    const r = await postBff<RoomDetail>(`/api/bff/chat/rooms/${roomId}/participants`, { memberIds: [member.id] }, me?.id);
+    setBusy(false);
     // BE가 갱신된 방을 돌려주므로 참여자 목록이 바로 반영된다. 이미 있는 사람이면 no-op(멱등).
-    if (r.ok && r.data) { setRoom(r.data as RoomDetail); setInviting(false); }
+    if (r.ok && r.data) {
+      setRoom(r.data);
+      const joined = r.data.participants.some((participant) => participant.id === member.id);
+      setNotice(joined ? `${member.nickname} 님이 참여했습니다.` : `${member.nickname} 님에게 초대를 보냈습니다. 수락하면 참여합니다.`);
+      setInviting(false);
+      inviteRef.current?.focus();
+    }
     else setActionError(r.message ?? '초대하지 못했습니다.');
+  }
+
+  /**
+   * 요청에 답하거나 차단을 바꾼다. 성공하면 바뀐 것을 바로 보이고, 응답만 잃었을 수도 있어 성공과 실패 모두 방을 다시 읽는다.
+   * 다시 읽지 못했으면 화면이 옛 상태일 수 있다고 알린다.
+   */
+  async function change(request: () => Promise<BffResult>, changed: Partial<RoomDetail>, fallback: string): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true);
+    setActionError(null);
+    setStale(false);
+    const r = await request();
+    if (r.status === 409) { reload(); return false; } // 다른 계정으로 바뀌었다
+    if (r.ok) setRoom((current) => current && { ...current, ...changed });
+    setStale(!(await refreshRoom()));
+    setBusy(false);
+    if (!r.ok) setActionError(failureMessage(r, fallback));
+    return r.ok;
+  }
+
+  const accept = () => change(() => postBff(`/api/bff/chat/rooms/${roomId}/accept`, undefined, me?.id), { phase: 'OPEN' }, '수락하지 못했습니다. 다시 시도해 주세요.');
+
+  async function decline() {
+    if (await change(() => postBff(`/api/bff/chat/rooms/${roomId}/decline`, undefined, me?.id), { phase: 'DECLINED' }, '거절하지 못했습니다. 다시 시도해 주세요.')) {
+      moveTo('/chat', 'replace');
+    }
+  }
+
+  function toggleBlock() {
+    const other = room?.participants.find((participant) => participant.id !== myId);
+    if (!room || !other) return;
+    const path = `/api/bff/members/${other.id}/block`;
+    if (room.blockedByMe) void change(() => deleteBff(path, me?.id), { blockedByMe: false }, '차단을 풀지 못했습니다. 다시 시도해 주세요.');
+    else if (confirmBlock(other.nickname)) void change(() => putBff(path, undefined, me?.id), { blockedByMe: true }, '차단하지 못했습니다. 다시 시도해 주세요.');
   }
 
   async function leave() {
     // 되돌릴 수 없다(다시 들어오려면 누군가 초대해야 한다).
     if (!window.confirm('이 방에서 나갑니다. 다시 들어오려면 초대를 받아야 합니다.')) return;
-    const r = await deleteBff(`/api/bff/chat/rooms/${roomId}/participants/me`);
-    if (r.ok) router.push('/chat');
-    else setActionError(r.message ?? '나가지 못했습니다.');
+    setBusy(true);
+    setActionError(null);
+    const r = await deleteBff(`/api/bff/chat/rooms/${roomId}/participants/me`, me?.id);
+    if (r.ok) { closeOutbox(roomId); moveTo('/chat', 'replace'); return; }
+    setBusy(false);
+    setActionError(r.message ?? '나가지 못했습니다.');
   }
 
-  if (notFound) {
+  if (problem === 'accountChanged') {
+    return <PageContainer width="narrow" className="mt-16"><LoadFailed message="다른 계정으로 로그인했습니다. 화면을 새로고침해 주세요." /></PageContainer>;
+  }
+  if (problem === 'failed' || identityFailed) {
+    return <PageContainer width="narrow" className="mt-16"><LoadFailed /></PageContainer>;
+  }
+  if (problem === 'missing') {
     return <PageContainer width="narrow" className="mt-16 text-sm text-ink-muted">없거나 접근할 수 없는 방입니다.</PageContainer>;
   }
 
@@ -147,30 +129,49 @@ export default function ChatRoomPage() {
       <ChatRoomHeader
         room={room}
         me={me}
-        onBack={() => router.push('/chat')}
-        onToggleInvite={() => { setActionError(null); setInviting((value) => !value); }}
+        busy={busy}
+        inviteRef={inviteRef}
+        onToggleInvite={() => { setActionError(null); setNotice(null); setInviting((value) => !value); }}
         onLeave={leave}
+        onToggleBlock={toggleBlock}
       />
 
       {inviting && (
-        <div className="mb-2 rounded border border-line p-3">
-          <MemberSearchInput onPick={(m) => invite(m.id)} clearOnPick />
+        <div className="mb-2 max-h-[50dvh] overflow-y-auto rounded-lg border border-line p-3">
+          <MemberSearchInput disabled={busy} joinedIds={room?.participants.map((p) => p.id)} onPick={(member) => void invite(member)} />
         </div>
       )}
 
+      <p role="status" className="text-sm text-ink-muted">{notice && <span className="mb-2 block">{notice}</span>}</p>
       {actionError && <p role="alert" className="mb-2 text-sm text-danger">{actionError}</p>}
-      {connError && <p className="mb-2 rounded bg-surface-muted px-3 py-1 text-xs text-warn">실시간 연결이 끊겼습니다. 재연결 중…</p>}
+      {stale && (
+        <div role="alert" className="mb-2 flex items-center gap-2 text-sm text-danger">
+          대화방의 상태를 확인하지 못했습니다.
+          <button type="button" onClick={async () => setStale(!(await refreshRoom()))} className="min-h-11 px-2 font-semibold text-brand">다시 확인</button>
+        </div>
+      )}
+      {offline && (
+        <p role="status" className="mb-2 rounded bg-surface-muted px-3 py-1 text-xs text-warn">
+          실시간 연결이 끊겨 다시 연결하고 있습니다. 새 메시지가 늦게 보일 수 있습니다.
+        </p>
+      )}
 
       <ChatRoomTimeline
         scrollRef={scrollRef}
+        endRef={endRef}
         messages={messages}
-        viewerId={me?.id ?? null}
+        outgoing={outgoing}
+        onRetry={retry}
+        onDiscard={discard}
+        viewerId={myId}
         olderCursor={olderCursor}
         loadingOlder={loadingOlder}
         onLoadOlder={loadOlder}
       />
 
-      <MessageComposer onSend={sendMessage} disabled={!connected} />
+      {room && isGated(room)
+        ? <RoomGate room={room} busy={busy} onAccept={accept} onDecline={decline} onBlock={toggleBlock} onUnblock={toggleBlock} />
+        : <MessageComposer value={draft.key === draftKey ? draft.text : ''} onChange={(text) => setDraft({ key: draftKey, text })} onSend={send} disabled={!room} waiting={sendingFirst} />}
     </PageContainer>
   );
 }

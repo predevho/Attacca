@@ -1,16 +1,12 @@
 package com.back.domain.recruitment.controller;
 
-import com.back.domain.member.entity.Instrument;
 import com.back.domain.recruitment.dto.request.RecruitmentPostingRequest;
 import com.back.domain.recruitment.dto.response.RecruitmentPostingResponse;
-import com.back.domain.recruitment.dto.RecruitmentScope;
 import com.back.domain.recruitment.service.RecruitmentPostingService;
 import com.back.global.common.ApiResponse;
-import com.back.global.common.PageRequestPolicy;
 import com.back.global.security.AuthorizationRoles;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,15 +16,14 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 구인 공고 API. 모두 인증 필요(principal = memberId).
+ * 구인 공고 API. 모두 인증 필요(principal = memberId). 목록은 회원도 {@link RecruitmentPublicController}에서 읽는다.
  * 등록은 인증 회원 누구나, 모더레이션 삭제는 역할로 판정 — 어드민 전용 경로 없음.
  */
 @RestController
-@RequestMapping("/api/recruitments")
+@RequestMapping("/api/v1/recruitments")
 @RequiredArgsConstructor
 public class RecruitmentPostingController {
 
@@ -38,16 +33,6 @@ public class RecruitmentPostingController {
     public ApiResponse<RecruitmentPostingResponse> register(@AuthenticationPrincipal Long memberId,
             @Valid @RequestBody RecruitmentPostingRequest request) {
         return ApiResponse.success(postingService.register(memberId, request));
-    }
-
-    @GetMapping
-    public ApiResponse<Page<RecruitmentPostingResponse>> list(
-            @RequestParam(defaultValue = "OPEN") RecruitmentScope scope,
-            @RequestParam(required = false) Instrument instrument,
-            @RequestParam(required = false, defaultValue = "0") int page,
-            @RequestParam(required = false, defaultValue = "20") int size) {
-        return ApiResponse.success(postingService.getPostings(scope, instrument,
-                PageRequestPolicy.of(page, size)));
     }
 
     @GetMapping("/{id}")

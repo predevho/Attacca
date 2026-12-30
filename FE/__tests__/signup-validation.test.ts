@@ -1,11 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { validateSignup, hasError, type SignupForm } from '@/lib/auth/signupValidation';
+import { emailError, validateSignup, hasError, type SignupForm } from '@/lib/auth/signupValidation';
 
 const ok: SignupForm = {
   loginId: 'gooduser',
   password: 'goodpassword',
   passwordConfirm: 'goodpassword',
-  email: 'a@attacca.com',
   nickname: '닉네임',
   agreedTerms: true,
   agreedPrivacy: true,
@@ -22,9 +21,8 @@ describe('회원가입 입력 검증', () => {
 
   it('운영에서 실제로 통과했던 조합을 잡는다', () => {
     // 2026-09-09 이전에는 이 값들이 서버까지 통과해 가입됐다.
-    const e = withField({ password: '1', passwordConfirm: '1', email: 'not-an-email', nickname: ' ' });
+    const e = withField({ password: '1', passwordConfirm: '1', nickname: ' ' });
     expect(e.password).toBeTruthy();
-    expect(e.email).toBeTruthy();
     expect(e.nickname).toBeTruthy();
   });
 
@@ -78,8 +76,10 @@ describe('회원가입 입력 검증', () => {
   });
 
   it('이메일 형식을 본다', () => {
-    expect(withField({ email: 'no-at-sign' }).email).toBeTruthy();
-    expect(withField({ email: 'a@b' }).email).toBeTruthy();
-    expect(withField({ email: 'a@b.co' }).email).toBeUndefined();
+    expect(emailError('')).toBeTruthy();
+    expect(emailError('no-at-sign')).toBeTruthy();
+    expect(emailError('a@b')).toBeTruthy();
+    expect(emailError(`${'a'.repeat(250)}@b.co`)).toBeTruthy();
+    expect(emailError('a@b.co')).toBeUndefined();
   });
 });

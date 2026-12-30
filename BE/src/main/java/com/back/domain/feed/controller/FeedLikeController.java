@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 좋아요 API(멱등). 응답은 빈 성공. */
 @RestController
-@RequestMapping("/api/feed")
+@RequestMapping("/api/v1/feed")
 @RequiredArgsConstructor
 public class FeedLikeController {
 

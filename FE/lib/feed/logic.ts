@@ -1,7 +1,9 @@
-import type { CursorPage, Likeable, Me, Post } from '@/lib/feed/types';
+import type { CursorPage, Me, Post } from '@/lib/feed/types';
+
+export const POST_MAX_LENGTH = 2000;
 
 /** 다음 커서 페이지를 기존 목록 뒤에 붙인다. id 기준 중복은 제거(경합·재요청 방어). */
-export function mergeCursorPage<T extends { id: number }>(prev: CursorPage<T>, page: CursorPage<T>): CursorPage<T> {
+export function mergeCursorPage<T extends { id: number }, C>(prev: CursorPage<T, C>, page: CursorPage<T, C>): CursorPage<T, C> {
   const seen = new Set(prev.items.map((i) => i.id));
   const merged = [...prev.items];
   for (const item of page.items) {
@@ -14,13 +16,8 @@ export function mergeCursorPage<T extends { id: number }>(prev: CursorPage<T>, p
 }
 
 /** 무한스크롤 추가 로드 트리거 판단. 로딩 중이거나 끝(null)이면 막는다. */
-export function shouldLoadMore(state: { isLoading: boolean; nextCursor: number | null }): boolean {
+export function shouldLoadMore(state: { isLoading: boolean; nextCursor: unknown }): boolean {
   return !state.isLoading && state.nextCursor !== null;
-}
-
-/** 낙관적 좋아요 토글. 같은 값을 두 번 적용하면 원상복구된다(롤백에 재사용). */
-export function toggleLike<T extends Likeable>(item: T): T {
-  return { ...item, likedByMe: !item.likedByMe, likeCount: item.likeCount + (item.likedByMe ? -1 : 1) };
 }
 
 /**
@@ -28,11 +25,11 @@ export function toggleLike<T extends Likeable>(item: T): T {
  * (PublicMemberDisplay). 그 경우 누구도 수정할 수 없는 것이 맞다 —
  * 비로그인 화면에서 수정 버튼이 뜨지 않게 하는 것도 같은 규칙으로 처리된다.
  */
-export function canEdit(me: Me | null, authorId: number | undefined): boolean {
+export function canEdit(me: Me | null, authorId: number | null | undefined): boolean {
   return me != null && authorId != null && me.id === authorId;
 }
 
-export function canDelete(me: Me | null, authorId: number | undefined): boolean {
+export function canDelete(me: Me | null, authorId: number | null | undefined): boolean {
   if (me == null) return false;
   // 어드민은 남의 글도 지울 수 있지만, 대상이 누구인지 모르면(공개 응답) 판단할 수 없다.
   if (authorId == null) return false;
@@ -48,4 +45,9 @@ export function canDelete(me: Me | null, authorId: number | undefined): boolean 
  */
 export function withCommentDelta(post: Post, delta: number): Post {
   return { ...post, commentCount: Math.max(0, post.commentCount + delta) };
+}
+
+/** 고친 내용만 옮긴다. 응답에 든 댓글 수는 그사이 쓰거나 지운 댓글을 모를 수 있다. */
+export function withEdit(post: Post, edited: Post): Post {
+  return { ...post, content: edited.content, updatedAt: edited.updatedAt };
 }

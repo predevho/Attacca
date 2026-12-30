@@ -62,6 +62,19 @@ describe.each(['light', 'dark'] as const)('색 대비 (%s)', (theme) => {
     expect(r, `비활성 링크 = ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(AA);
   });
 
+  it('링크와 선택 표시에 쓰는 브랜드 색은 모든 배경에서 AA를 넘는다', () => {
+    for (const bg of BACKGROUNDS) {
+      for (const name of ['brand', 'brand-strong', 'danger', 'success']) {
+        const r = contrast(t[name], t[bg]);
+        expect(r, `${name} on ${bg} = ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(AA);
+      }
+    }
+  });
+
+  it('주요 버튼(글자색 바탕에 배경색 글자)은 AA를 넘는다', () => {
+    expect(contrast(t.paper, t.ink)).toBeGreaterThanOrEqual(AA);
+  });
+
   it('브랜드 배경 위 글자도 AA를 넘는다', () => {
     expect(contrast(t['on-brand'], t.brand)).toBeGreaterThanOrEqual(AA);
   });

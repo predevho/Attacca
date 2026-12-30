@@ -14,7 +14,7 @@ import java.util.List;
 public final class ConsentPolicy {
 
     /** 약관·개인정보처리방침 문서 버전. FE `lib/legal/policy.ts` 와 맞춘다. */
-    public static final String CURRENT_VERSION = "2026-09-09";
+    public static final String CURRENT_VERSION = "2026-12-30";
 
     /** 가입 시 반드시 받아야 하는 동의. */
     public static final List<ConsentType> REQUIRED = List.of(ConsentType.TERMS, ConsentType.PRIVACY);

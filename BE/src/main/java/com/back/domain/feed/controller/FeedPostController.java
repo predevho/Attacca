@@ -1,11 +1,12 @@
 package com.back.domain.feed.controller;
 
 import com.back.domain.feed.dto.request.CreatePostRequest;
-import com.back.domain.feed.dto.CursorPage;
-import com.back.domain.feed.dto.response.PostResponse;
+import com.back.domain.feed.dto.request.FeedScope;
 import com.back.domain.feed.dto.request.UpdatePostRequest;
+import com.back.domain.feed.dto.response.PostResponse;
 import com.back.domain.feed.service.FeedPostService;
 import com.back.global.common.ApiResponse;
+import com.back.global.common.CursorPage;
 import com.back.global.common.PageRequestPolicy;
 import com.back.global.security.AuthorizationRoles;
 import jakarta.validation.Valid;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 게시글 API. 모두 인증 필요(principal = memberId). */
 @RestController
-@RequestMapping("/api/feed/posts")
+@RequestMapping("/api/v1/feed/posts")
 @RequiredArgsConstructor
 public class FeedPostController {
 
@@ -37,10 +38,11 @@ public class FeedPostController {
     }
 
     @GetMapping
-    public ApiResponse<CursorPage<PostResponse>> timeline(@AuthenticationPrincipal Long memberId,
+    public ApiResponse<CursorPage<PostResponse, Long>> timeline(@AuthenticationPrincipal Long memberId,
+            @RequestParam(defaultValue = "ALL") FeedScope scope,
             @RequestParam(required = false) Long cursor,
             @RequestParam(required = false, defaultValue = "20") int size) {
-        return ApiResponse.success(feedPostService.getTimeline(memberId, cursor,
+        return ApiResponse.success(feedPostService.getTimeline(memberId, scope, cursor,
                 PageRequestPolicy.size(size)));
     }
 

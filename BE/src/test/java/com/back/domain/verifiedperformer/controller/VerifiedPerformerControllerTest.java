@@ -7,8 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestLogin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +30,7 @@ class VerifiedPerformerControllerTest {
     @Autowired
     private MemberRepository memberRepository;
     @Autowired
-    private JwtProvider jwtProvider;
+    private TestLogin testLogin;
 
     private String bearer;
 
@@ -39,14 +38,14 @@ class VerifiedPerformerControllerTest {
     void setUp() {
         Member member = memberRepository.save(
                 Member.createLocal("performer", "pw", "performer@attacca.com", "연주자"));
-        bearer = "Bearer " + jwtProvider.createAccessToken(member.getId(), Role.USER);
+        bearer = "Bearer " + testLogin.accessToken(member.getId());
     }
 
-    private static final String BODY = "{\"statement\": \"10년 경력\", \"evidenceUrls\": [\"https://a.com/1\"]}";
+    private static final String BODY = "{\"statement\": \"10년 경력\", \"evidenceUrls\": [\"https://a.com/1\"], \"agreedPublicProfile\": true}";
 
     @Test
     void 토큰_없이_신청은_401() throws Exception {
-        mockMvc.perform(post("/api/verified-performers/applications")
+        mockMvc.perform(post("/api/v1/verified-performers/applications")
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.resultCode").value("401-01"));
@@ -54,7 +53,7 @@ class VerifiedPerformerControllerTest {
 
     @Test
     void 신청하면_PENDING으로_생성된다() throws Exception {
-        mockMvc.perform(post("/api/verified-performers/applications")
+        mockMvc.perform(post("/api/v1/verified-performers/applications")
                         .header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isOk())
@@ -64,12 +63,12 @@ class VerifiedPerformerControllerTest {
 
     @Test
     void 중복_신청은_409() throws Exception {
-        mockMvc.perform(post("/api/verified-performers/applications")
+        mockMvc.perform(post("/api/v1/verified-performers/applications")
                         .header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post("/api/verified-performers/applications")
+        mockMvc.perform(post("/api/v1/verified-performers/applications")
                         .header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isConflict())
@@ -78,7 +77,7 @@ class VerifiedPerformerControllerTest {
 
     @Test
     void 지원사유_누락은_400() throws Exception {
-        mockMvc.perform(post("/api/verified-performers/applications")
+        mockMvc.perform(post("/api/v1/verified-performers/applications")
                         .header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"statement\": \"\", \"evidenceUrls\": []}"))
@@ -88,7 +87,7 @@ class VerifiedPerformerControllerTest {
 
     @Test
     void 신청_이력이_없으면_내_신청_조회는_200_null() throws Exception {
-        mockMvc.perform(get("/api/verified-performers/applications/me").header("Authorization", bearer))
+        mockMvc.perform(get("/api/v1/verified-performers/applications/me").header("Authorization", bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data").isEmpty());
@@ -96,12 +95,12 @@ class VerifiedPerformerControllerTest {
 
     @Test
     void 신청_후_내_신청_조회는_최신_상태를_돌려준다() throws Exception {
-        mockMvc.perform(post("/api/verified-performers/applications")
+        mockMvc.perform(post("/api/v1/verified-performers/applications")
                         .header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get("/api/verified-performers/applications/me").header("Authorization", bearer))
+        mockMvc.perform(get("/api/v1/verified-performers/applications/me").header("Authorization", bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("PENDING"));
     }

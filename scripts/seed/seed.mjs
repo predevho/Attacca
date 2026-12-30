@@ -4,6 +4,9 @@
  *
  *   PERFORMER_PW=<연주자 계정 비밀번호> node scripts/seed/seed.mjs [--base ...] [--dry]
  *
+ * 연주자 계정은 먼저 화면에서 직접 가입해 둔다. 가입에는 이메일로 받은 번호와 본인의 약관 동의가 필요해
+ * 스크립트가 대신할 수 없다.
+ *
  * SQL로 직접 INSERT 하지 않고 API를 쓴다. 검증·권한·파일 저장 같은 규칙을 그대로
  * 통과해야 실제 화면에서 제대로 보이기 때문이다. SQL로 밀어 넣으면 규칙을 어긴
  * 데이터가 들어가도 모른 채 지나간다.
@@ -11,8 +14,7 @@
  * 여러 번 돌려도 안전하다 — 이미 있는 것은 건너뛴다.
  *
  * **어드민 계정을 쓰지 않는다.** 시드를 돌리자고 권한이 큰 계정을 새로 만들지 않는다.
- * 그래서 어드민이 필요한 두 가지(인증 연주자 부여, 공지 등록)는 이 스크립트 밖에 있다.
- * 인증 부여는 확인만 하고 안내하며, 공지 문안은 data.json 에 남겨 둔다.
+ * 그래서 어드민이 필요한 공지 등록은 이 스크립트 밖에 있고, 문안만 data.json 에 남겨 둔다.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -24,7 +26,7 @@ const ROOT = join(HERE, '..', '..');
 const RESOURCE = join(ROOT, 'resource');
 
 const args = process.argv.slice(2);
-const BASE = valueOf('--base') ?? 'https://attacca.site';
+const BASE = valueOf('--base') ?? 'https://api.attacca.site';
 const DRY = args.includes('--dry');
 
 function valueOf(flag) {
@@ -43,7 +45,7 @@ function need(name) {
 
 // --- API 얇은 래퍼 -----------------------------------------------------------
 // BE는 { success, data, error } 로 감싸 돌려준다. 실패는 조용히 넘기지 않는다.
-async function api(path, { method = 'GET', token, body, form } = {}) {
+async function api(path, { method = 'GET', token, body } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers['Content-Type'] = 'application/json';
@@ -51,7 +53,7 @@ async function api(path, { method = 'GET', token, body, form } = {}) {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers,
-    body: form ?? (body ? JSON.stringify(body) : undefined),
+    body: body ? JSON.stringify(body) : undefined,
   });
 
   const text = await res.text();
@@ -73,35 +75,22 @@ async function login(loginId, password) {
 }
 
 /**
- * 이미 있으면(409) 그대로 진행한다. 여러 번 돌릴 수 있어야 하므로.
- *
- * ⚠️ 가입에는 약관·개인정보 동의가 필수다(DOMAIN-MEMBER-STATUTE §3.4). 이 스크립트가
- * 체크를 대신 넣으면 **본인이 하지 않은 동의가 기록으로 남는다.** 동의 기록의 존재 이유가
- * "이 사람이 동의했다"고 말할 수 있게 하는 것이니, 그걸 스크립트가 지어내면 기능 자체가
- * 무의미해진다. 그래서 실제 당사자에게 확인받았다는 표시(PERFORMER_CONSENTED=1)를
- * 명시적으로 요구한다 — 실수로 그냥 넘어가지 않게.
+ * 파일을 저장소에 직접 올리고 업로드 번호를 돌려준다. 화면과 같은 순서다(시작 → PUT → 확인).
+ * 파일은 저작권과 초상권 때문에 저장소에 없다. 이 PC에 없으면 null이다.
  */
-async function signupIfNeeded({ loginId, password, email, nickname }) {
-  if (process.env.PERFORMER_CONSENTED !== '1') {
-    throw new Error(
-      '이 계정의 주인에게 약관·개인정보 수집·이용 동의를 실제로 받았는지 확인할 것.\n'
-      + '  받았다면 PERFORMER_CONSENTED=1 을 함께 넘긴다.\n'
-      + '  받지 않았다면 본인이 직접 가입하게 하는 편이 맞다.');
-  }
-  const r = await api('/api/auth/signup', {
-    method: 'POST',
-    body: { loginId, password, email, nickname, agreedTerms: true, agreedPrivacy: true },
+async function uploadImage(token, filename) {
+  let bytes;
+  try { bytes = await readFile(join(RESOURCE, filename)); } catch { return null; }
+  const started = await api('/api/v1/uploads', {
+    method: 'POST', token, body: { name: basename(filename), contentType: 'image/jpeg', size: bytes.length },
   });
-  if (r.ok) return { created: true, id: r.json.data.id };
-  if (r.status === 409) return { created: false, id: null };
-  fail(`회원가입(${loginId})`, r);
-}
-
-async function uploadFile(path, token, filename) {
-  const buf = await readFile(join(RESOURCE, filename));
-  const form = new FormData();
-  form.append('file', new Blob([buf], { type: 'image/jpeg' }), basename(filename));
-  return api(path, { method: 'PUT', token, form });
+  if (!started.ok) fail('업로드 시작', started);
+  const { uploadId, url, headers } = started.json.data;
+  const put = await fetch(url, { method: 'PUT', headers, body: bytes });
+  if (!put.ok) throw new Error(`파일 올리기 실패 [${put.status}]`);
+  const done = await api(`/api/v1/uploads/${uploadId}/complete`, { method: 'POST', token });
+  if (!done.ok) fail('업로드 확인', done);
+  return uploadId;
 }
 
 // --- 본편 -------------------------------------------------------------------
@@ -116,10 +105,8 @@ async function main() {
     return;
   }
 
-  // 1. 연주자 계정 — 평범한 USER로 만든다. 어드민 계정은 만들지 않는다.
+  // 1. 연주자 계정으로 로그인하고 프로필을 채운다
   const p = data.performer;
-  const signed = await signupIfNeeded({ ...p, password: PERFORMER_PW });
-  console.log(`연주자 계정 ${p.loginId}: ${signed.created ? '생성' : '이미 있음'}`);
   const performerToken = await login(p.loginId, PERFORMER_PW);
 
   const profile = await api('/api/members/me/profile', {
@@ -129,36 +116,24 @@ async function main() {
   if (!profile.ok) fail('프로필 수정', profile);
   console.log('  프로필 저장');
 
-  if (p.profileImage) {
-    const up = await uploadFile('/api/members/me/profile/image', performerToken, p.profileImage);
-    console.log(`  프로필 사진: ${up.ok ? '올림' : `실패 ${up.status}`}`);
+  // 2. 공연 — 제목이 같은 것이 이미 있으면 건너뛴다
+  const titles = new Set();
+  for (const scope of ['PAST', 'UPCOMING']) {
+    for (let cursor = ''; cursor !== null;) {
+      const page = await api(`/api/v1/public/performances?scope=${scope}&size=50${cursor}`);
+      if (!page.ok) fail('공연 목록', page);
+      page.json.data.items.forEach((x) => titles.add(x.title));
+      const next = page.json.data.nextCursor;
+      cursor = next ? `&cursor=${encodeURIComponent(next)}` : null;
+    }
   }
-
-  // 2. 인증 연주자인지 확인 — 부여는 이 스크립트가 하지 않는다.
-  //
-  // 부여는 어드민 전용 API다. 시드를 돌리려고 어드민 계정을 새로 만들지 않기로 했으므로
-  // (권한이 큰 계정을 임시로 늘리지 않는다), 이 스크립트는 확인만 하고 방법을 알려 준다.
-  // 부여한 뒤 다시 돌리면 이어서 진행한다 — 여러 번 돌려도 안전하다.
-  const meP = await api('/api/members/me', { token: performerToken });
-  const performerId = meP.json.data.id;
-  if (!meP.json.data.verified) {
-    console.log(`\n연주자 계정(id=${performerId})이 아직 인증 연주자가 아니다.`);
-    console.log('공연 등록은 인증 연주자만 할 수 있으므로 여기서 멈춘다.');
-    console.log('부여 방법은 scripts/seed/README.md 를 볼 것. 부여 후 이 스크립트를 다시 돌리면 이어서 진행한다.');
-    return;
-  }
-  console.log(`  인증 연주자 확인 (id=${performerId})`);
-
-  // 3. 공연 — 제목이 같은 것이 이미 있으면 건너뛴다
-  const existing = await api('/api/public/performances?scope=ALL&size=100');
-  const titles = new Set((existing.json?.data?.content ?? []).map((x) => x.title));
 
   for (const perf of data.performances) {
     if (titles.has(perf.title)) {
       console.log(`  공연 "${perf.title}": 이미 있음`);
       continue;
     }
-    const r = await api('/api/performances', {
+    const r = await api('/api/v1/performances', {
       method: 'POST', token: performerToken,
       body: {
         title: perf.title, description: perf.description, performedAt: perf.performedAt,
@@ -170,8 +145,12 @@ async function main() {
     const id = r.json.data.id;
     let posterNote = '';
     if (perf.poster) {
-      const up = await uploadFile(`/api/performances/${id}/poster`, performerToken, perf.poster);
-      posterNote = up.ok ? ' + 포스터' : ` (포스터 실패 ${up.status})`;
+      const uploadId = await uploadImage(performerToken, perf.poster);
+      const put = uploadId && await api(`/api/v1/performances/${id}/poster`, {
+        method: 'PUT', token: performerToken, body: { uploadId },
+      });
+      if (put && !put.ok) fail('포스터 등록', put);
+      posterNote = put ? ' + 포스터' : ` (포스터 파일 없음: resource/${perf.poster})`;
     }
     console.log(`  공연 "${perf.title}" 등록${posterNote}`);
   }

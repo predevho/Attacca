@@ -3,29 +3,24 @@ package com.back.global.storage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.UUID;
+import com.back.support.FakeFileStorage;
+import com.back.support.TestFiles;
 import com.back.global.config.JpaAuditingConfig;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
-import com.back.global.storage.adapter.FileStorage;
-import com.back.global.storage.attachment.AttachmentFilePolicy;
 import com.back.global.storage.metadata.AttachmentState;
 import com.back.global.storage.metadata.FileMetadata;
 import com.back.global.storage.metadata.FileMetadataRepository;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
-import java.util.HashMap;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.mock.web.MockMultipartFile;
 
-// FileStorage 를 Fake 로 대체해 디스크/AWS 를 건드리지 않고, 메타데이터 영속화는 실제 H2 로 검증한다.
+// 저장소만 가짜로 두고 메타데이터는 실제 DB로 확인한다.
 @DataJpaTest
 @Import(JpaAuditingConfig.class)
 class FileServiceTest {
@@ -33,137 +28,71 @@ class FileServiceTest {
     @Autowired
     private FileMetadataRepository fileMetadataRepository;
 
-    private FakeFileStorage fileStorage;
     private FileService fileService;
 
     @BeforeEach
     void setUp() {
-        fileStorage = new FakeFileStorage();
-        fileService = new FileService(fileStorage, fileMetadataRepository,
-                new AttachmentFilePolicy());
-    }
-
-    private MockMultipartFile pngFile() {
-        return new MockMultipartFile(
-                "file", "내 사진.png", "image/png", "hello".getBytes(StandardCharsets.UTF_8));
+        fileService = new FileService(new FakeFileStorage(), fileMetadataRepository);
     }
 
     @Test
-    void 업로드하면_key와_url을_반환하고_메타데이터를_저장한다() {
-        StoredFile stored = fileService.upload(pngFile(), "profile", 7L);
+    void 이미지를_바꾸면_새_파일을_붙이고_옛_파일은_지울_것으로_표시만_한다() {
+        String first = fileService.replaceImage(uploaded(7L), 7L, null);
 
-        LocalDate today = LocalDate.now();
-        String datePrefix = "profile/%04d/%02d/%02d/"
-                .formatted(today.getYear(), today.getMonthValue(), today.getDayOfMonth());
+        String second = fileService.replaceImage(uploaded(7L), 7L, first);
 
-        assertThat(stored.storageKey()).startsWith(datePrefix).endsWith(".png");
-        assertThat(stored.url()).isEqualTo("http://fake/" + stored.storageKey());
-        assertThat(stored.id()).isNotNull();
-
-        // 원본 파일명(한글)은 key 에 들어가지 않는다
-        assertThat(stored.storageKey()).doesNotContain("내 사진");
-
-        // 실제 스토리지에 내용이 전달되었다
-        assertThat(fileStorage.stored).containsKey(stored.storageKey());
-
-        // 메타데이터가 저장되었다
-        assertThat(fileMetadataRepository.findByStorageKey(stored.storageKey()))
-                .get()
-                .satisfies(meta -> {
-                    assertThat(meta.getOriginalName()).isEqualTo("내 사진.png");
-                    assertThat(meta.getContentType()).isEqualTo("image/png");
-                    assertThat(meta.getSize()).isEqualTo(5L);
-                    assertThat(meta.getUploaderId()).isEqualTo(7L);
-                });
+        assertThat(second).isNotEqualTo(first);
+        assertThat(stateOf(second)).isEqualTo(AttachmentState.ATTACHED);
+        assertThat(stateOf(first)).isEqualTo(AttachmentState.DELETING);
     }
 
     @Test
-    void 빈_파일은_거절한다() {
-        MockMultipartFile empty = new MockMultipartFile("file", "empty.png", "image/png", new byte[0]);
+    void 응답을_놓쳐_같은_이미지를_다시_붙여도_결과가_같다() {
+        Long upload = uploaded(7L);
+        String key = fileService.replaceImage(upload, 7L, null);
 
-        assertThatThrownBy(() -> fileService.upload(empty, "profile", 7L))
+        assertThat(fileService.replaceImage(upload, 7L, key)).isEqualTo(key);
+
+        assertThat(stateOf(key)).isEqualTo(AttachmentState.ATTACHED);
+    }
+
+    @Test
+    void 남의_파일이나_이미지가_아닌_파일이나_이미_쓴_파일로는_바꿀_수_없다() {
+        Long used = uploaded(7L);
+        fileService.replaceImage(used, 7L, null);
+        Long pdf = save(TestFiles.temporary("files/a.pdf", "a.pdf", "application/pdf", 10L, 7L));
+        Long uploading = save(FileMetadata.createUploading("files/b.png", "b.png", "image/png", 10L, 7L));
+
+        assertRejected(uploaded(8L), ErrorCode.ATTACHMENT_NOT_OWNED);
+        assertRejected(pdf, ErrorCode.INVALID_FILE);
+        assertRejected(used, ErrorCode.ATTACHMENT_NOT_TEMPORARY);
+        assertRejected(uploading, ErrorCode.ATTACHMENT_NOT_TEMPORARY);
+        assertRejected(999_999L, ErrorCode.FILE_NOT_FOUND);
+    }
+
+    private void assertRejected(Long uploadId, ErrorCode expected) {
+        assertThatThrownBy(() -> fileService.replaceImage(uploadId, 7L, null))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getErrorCode())
-                .isEqualTo(ErrorCode.INVALID_FILE);
+                .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(expected);
     }
 
-    @Test
-    void 확장자가_없으면_확장자_없는_key를_만든다() {
-        MockMultipartFile noExt = new MockMultipartFile(
-                "file", "noext", "application/octet-stream", "x".getBytes(StandardCharsets.UTF_8));
-
-        StoredFile stored = fileService.upload(noExt, "misc", null);
-
-        assertThat(stored.storageKey()).doesNotContain(".");
+    private AttachmentState stateOf(String key) {
+        return fileMetadataRepository.findByStorageKey(key).orElseThrow().getState();
     }
 
-    @Test
-    void 점으로_시작하는_숨김파일명은_원본명을_key에_노출하지_않는다() {
-        MockMultipartFile dotfile = new MockMultipartFile(
-                "file", ".내파일", "application/octet-stream", "x".getBytes(StandardCharsets.UTF_8));
-
-        StoredFile stored = fileService.upload(dotfile, "misc", null);
-
-        assertThat(stored.storageKey()).doesNotContain("내파일");
-        assertThat(stored.storageKey()).doesNotContain(".");
+    private Long uploaded(Long uploaderId) {
+        return save(TestFiles.temporaryPng("files/" + UUID.randomUUID() + ".png", uploaderId));
     }
 
-    @Test
-    void 다중_점_파일명은_마지막_점_기준으로_확장자를_추출한다() {
-        MockMultipartFile multiDot = new MockMultipartFile(
-                "file", "archive.tar.gz", "application/gzip", "x".getBytes(StandardCharsets.UTF_8));
-
-        StoredFile stored = fileService.upload(multiDot, "misc", null);
-
-        assertThat(stored.storageKey()).endsWith(".gz");
-        assertThat(stored.storageKey()).doesNotContain("archive");
-        assertThat(stored.storageKey()).doesNotContain("tar");
-    }
-
-    @Test
-    void 원본_파일명이_null이면_거절한다() {
-        MockMultipartFile noName = new MockMultipartFile(
-                "file", null, "image/png", "hello".getBytes(StandardCharsets.UTF_8));
-
-        assertThatThrownBy(() -> fileService.upload(noName, "profile", 7L))
-                .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getErrorCode())
-                .isEqualTo(ErrorCode.INVALID_FILE);
-    }
-
-    @Test
-    void 삭제하면_스토리지와_메타데이터에서_모두_사라진다() {
-        StoredFile stored = fileService.upload(pngFile(), "profile", 7L);
-
-        fileService.delete(stored.storageKey());
-
-        assertThat(fileStorage.stored).doesNotContainKey(stored.storageKey());
-        assertThat(fileMetadataRepository.findByStorageKey(stored.storageKey())).isEmpty();
-    }
-
-    @Test
-    void 모르는_key를_삭제하면_FILE_NOT_FOUND() {
-        assertThatThrownBy(() -> fileService.delete("profile/2026/07/14/unknown.png"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getErrorCode())
-                .isEqualTo(ErrorCode.FILE_NOT_FOUND);
-    }
-
-    @Test
-    void 임시_첨부를_업로드하면_TEMPORARY_상태로_저장한다() {
-        StoredFile stored = fileService.uploadTemporary(attachmentPng(), 7L);
-
-        assertThat(fileMetadataRepository.findById(stored.id()))
-                .get()
-                .satisfies(meta -> assertThat(meta.getState())
-                        .isEqualTo(AttachmentState.TEMPORARY));
+    private Long save(FileMetadata file) {
+        return fileMetadataRepository.save(file).getId();
     }
 
     @Test
     void 본인이_올린_임시_첨부만_귀속할_수_있다() {
-        StoredFile stored = fileService.uploadTemporary(attachmentPng(), 7L);
+        Long stored = uploaded(7L);
 
-        List<FileMetadata> claimed = fileService.claimTemporaryFiles(List.of(stored.id()), 7L);
+        List<FileMetadata> claimed = fileService.claimTemporaryFiles(List.of(stored), 7L, 0);
 
         assertThat(claimed).singleElement()
                 .satisfies(meta -> assertThat(meta.getState()).isEqualTo(AttachmentState.ATTACHED));
@@ -171,9 +100,9 @@ class FileServiceTest {
 
     @Test
     void 다른_사용자의_임시_첨부는_귀속할_수_없다() {
-        StoredFile stored = fileService.uploadTemporary(attachmentPng(), 7L);
+        Long stored = uploaded(7L);
 
-        assertThatThrownBy(() -> fileService.claimTemporaryFiles(List.of(stored.id()), 8L))
+        assertThatThrownBy(() -> fileService.claimTemporaryFiles(List.of(stored), 8L, 0))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.ATTACHMENT_NOT_OWNED);
@@ -182,60 +111,63 @@ class FileServiceTest {
     @Test
     void 임시_첨부는_최대_5개까지만_귀속할_수_있다() {
         List<Long> fileIds = java.util.stream.IntStream.range(0, 6)
-                .mapToObj(index -> fileMetadataRepository.save(FileMetadata.createTemporary(
+                .mapToObj(index -> fileMetadataRepository.save(TestFiles.temporary(
                         "feed/2026/09/22/" + index + ".png", index + ".png", "image/png", 10L, 7L)))
                 .map(FileMetadata::getId)
                 .toList();
 
-        assertThatThrownBy(() -> fileService.claimTemporaryFiles(fileIds, 7L))
+        assertThatThrownBy(() -> fileService.claimTemporaryFiles(fileIds, 7L, 0))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.ATTACHMENT_LIMIT_EXCEEDED);
     }
 
     @Test
-    void 만료된_임시_첨부만_저장소와_메타데이터에서_정리한다() {
-        StoredFile temporary = fileService.uploadTemporary(attachmentPng(), 7L);
-        StoredFile attached = fileService.uploadTemporary(attachmentPng(), 7L);
-        fileService.claimTemporaryFiles(List.of(attached.id()), 7L);
+    void 이미_붙은_첨부와_합쳐_5개를_넘으면_거절하고_딱_5개는_허용한다() {
+        List<Long> two = List.of(uploaded(7L),
+                uploaded(7L));
 
-        int deletedCount = fileService.deleteExpiredTemporaryFiles(LocalDateTime.now().plusMinutes(1));
-
-        assertThat(deletedCount).isEqualTo(1);
-        assertThat(fileStorage.stored).doesNotContainKey(temporary.storageKey());
-        assertThat(fileMetadataRepository.findById(temporary.id())).isEmpty();
-        assertThat(fileStorage.stored).containsKey(attached.storageKey());
-        assertThat(fileMetadataRepository.findById(attached.id())).isPresent();
+        assertThatThrownBy(() -> fileService.claimTemporaryFiles(two, 7L, 4))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ATTACHMENT_LIMIT_EXCEEDED);
+        assertThat(fileService.claimTemporaryFiles(two, 7L, 3)).hasSize(2);
     }
 
-    private MockMultipartFile attachmentPng() {
-        return new MockMultipartFile("file", "attachment.png", "image/png",
-                new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+    @Test
+    void 첨부_목록에_null이나_중복이_있으면_잘못된_입력으로_거절한다() {
+        Long id = uploaded(7L);
+
+        for (List<Long> ids : List.of(Arrays.asList(id, null), List.of(id, id))) {
+            assertThatThrownBy(() -> fileService.claimTemporaryFiles(ids, 7L, 0))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
     }
 
-    /** 디스크/AWS 없이 FileService 를 검증하기 위한 인메모리 저장소. */
-    static class FakeFileStorage implements FileStorage {
+    @Test
+    void 여러_첨부를_귀속하면_요청한_순서대로_돌려준다() {
+        Long first = uploaded(7L);
+        Long second = uploaded(7L);
+        Long third = uploaded(7L);
 
-        final Map<String, byte[]> stored = new HashMap<>();
+        assertThat(fileService.claimTemporaryFiles(List.of(third, first, second), 7L, 0))
+                .extracting(FileMetadata::getId).containsExactly(third, first, second);
+    }
 
-        @Override
-        public String upload(String key, InputStream content, long size, String contentType) {
-            try {
-                stored.put(key, content.readAllBytes());
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-            return key;
-        }
+    @Test
+    void 하나라도_귀속할_수_없으면_나머지도_임시_상태로_남는다() {
+        Long mine = uploaded(7L);
+        Long others = uploaded(8L);
 
-        @Override
-        public void delete(String key) {
-            stored.remove(key);
-        }
+        assertThatThrownBy(() -> fileService.claimTemporaryFiles(List.of(mine, others), 7L, 0))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> fileService.claimTemporaryFiles(List.of(mine, 999_999L), 7L, 0))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FILE_NOT_FOUND);
 
-        @Override
-        public String getUrl(String key) {
-            return "http://fake/" + key;
-        }
+        assertThat(fileMetadataRepository.findById(mine).orElseThrow().isTemporary()).isTrue();
     }
 }

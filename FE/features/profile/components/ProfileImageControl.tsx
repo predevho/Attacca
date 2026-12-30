@@ -1,24 +1,21 @@
 import type { ChangeEvent } from 'react';
+import { IMAGE_ACCEPT } from '@/lib/uploads/uploadFile';
 
 type ProfileImageControlProps = {
-  profileImageUrl: string | null;
+  hasImage: boolean;
   uploading: boolean;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
 };
 
-export function ProfileImageControl({ profileImageUrl, uploading, onChange }: ProfileImageControlProps) {
-  const controlClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
-  const label = uploading ? '이미지 업로드 중' : '이미지 변경';
-
+/** 사진 고르기. 진짜 파일 입력을 눈에만 안 보이게 두어 Tab과 Enter로도 열 수 있다. */
+export function ProfileImageControl({ hasImage, uploading, onChange }: ProfileImageControlProps) {
+  const label = uploading ? '올리는 중' : hasImage ? '사진 바꾸기' : '사진 올리기';
   return (
-    <div className="mb-6 flex items-center gap-4">
-      {profileImageUrl
-        ? <img src={profileImageUrl} alt="프로필" className="h-20 w-20 rounded-full object-cover" />
-        : <div className="flex h-20 w-20 items-center justify-center rounded-full bg-surface-muted text-xs text-ink-muted">사진 없음</div>}
-      <label aria-label={label} className={`inline-flex min-h-11 cursor-pointer items-center rounded border border-line px-3 text-sm ${controlClass}`}>
-        {uploading ? '업로드 중...' : '이미지 변경'}
-        <input aria-label={label} type="file" accept="image/*" className="hidden" onChange={onChange} disabled={uploading} />
-      </label>
-    </div>
+    <label className={`relative inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${uploading ? 'opacity-50' : 'cursor-pointer'}`}>
+      {label}
+      {/* 올리는 동안 disabled로 잠그면 초점이 사라지므로 누르는 것만 막는다. */}
+      <input type="file" accept={IMAGE_ACCEPT} aria-disabled={uploading || undefined} onChange={onChange}
+        onClick={(event) => { if (uploading) event.preventDefault(); }} className="sr-only" />
+    </label>
   );
 }

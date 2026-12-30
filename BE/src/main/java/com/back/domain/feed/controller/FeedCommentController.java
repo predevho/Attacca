@@ -2,7 +2,7 @@ package com.back.domain.feed.controller;
 
 import com.back.domain.feed.dto.response.CommentResponse;
 import com.back.domain.feed.dto.request.CreateCommentRequest;
-import com.back.domain.feed.dto.CursorPage;
+import com.back.global.common.CursorPage;
 import com.back.domain.feed.service.FeedCommentService;
 import com.back.global.common.ApiResponse;
 import com.back.global.common.PageRequestPolicy;
@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 댓글 API. 모두 인증 필요. */
 @RestController
-@RequestMapping("/api/feed")
+@RequestMapping("/api/v1/feed")
 @RequiredArgsConstructor
 public class FeedCommentController {
 
@@ -35,7 +35,7 @@ public class FeedCommentController {
     }
 
     @GetMapping("/posts/{postId}/comments")
-    public ApiResponse<CursorPage<CommentResponse>> list(@AuthenticationPrincipal Long memberId,
+    public ApiResponse<CursorPage<CommentResponse, Long>> list(@AuthenticationPrincipal Long memberId,
             @PathVariable Long postId, @RequestParam(required = false) Long cursor,
             @RequestParam(required = false, defaultValue = "20") int size) {
         return ApiResponse.success(

@@ -10,11 +10,13 @@ import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
+import com.back.support.TestRooms;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +27,7 @@ class ChatRoomServiceTest {
 
     @Autowired ChatRoomService service;
     @Autowired MemberRepository memberRepository;
+    @Autowired JdbcTemplate jdbc;
 
     private Long alice;
     private Long bob;
@@ -59,6 +62,7 @@ class ChatRoomServiceTest {
 
     @Test
     void GROUP방_생성후_초대하면_참여자가_늘고_퇴장하면_준다() {
+        TestRooms.acquaint(jdbc, alice, bob, carol);
         var room = service.createRoom(alice,
                 new CreateRoomRequest(RoomType.GROUP, List.of(bob), "합주"));
         assertThat(room.participants()).hasSize(2); // 생성자 + bob
@@ -100,6 +104,7 @@ class ChatRoomServiceTest {
 
     @Test
     void 퇴장자를_다시_초대하면_중복없이_재합류한다() {
+        TestRooms.acquaint(jdbc, alice, bob);
         var room = service.createRoom(alice,
                 new CreateRoomRequest(RoomType.GROUP, List.of(bob), "합주"));
         int beforeLeaveCount = room.participants().size(); // alice + bob

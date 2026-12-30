@@ -1,0 +1,136 @@
+// 앱 서버의 지표(30초마다)와 컨테이너 로그를 모니터링 서버로 보낸다.
+
+// --- 지표 ---
+
+prometheus.exporter.unix "host" {
+  procfs_path = "/host/proc"
+  sysfs_path  = "/host/sys"
+  rootfs_path = "/host"
+
+  set_collectors = ["cpu", "diskstats", "filesystem", "loadavg", "meminfo", "vmstat"]
+
+  filesystem {
+    fs_types_exclude     = "^(tmpfs|overlay|squashfs|proc|sysfs|devtmpfs|cgroup2?|nsfs|autofs|mqueue|tracefs|debugfs)$"
+    mount_points_exclude = "^/(dev|proc|sys|run|var/lib/docker)($|/)"
+  }
+}
+
+prometheus.exporter.redis "redis" {
+  redis_addr = "redis:6379"
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  job_name        = "host"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.instance.receiver]
+}
+
+prometheus.scrape "redis" {
+  targets         = prometheus.exporter.redis.redis.targets
+  job_name        = "redis"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.instance.receiver]
+}
+
+// 평소에는 둘 중 하나만 켜져 있다. 꺼진 쪽은 up이 0이다.
+prometheus.scrape "spring" {
+  targets = [
+    {"__address__" = "blue:9000", "color" = "blue"},
+    {"__address__" = "green:9000", "color" = "green"},
+  ]
+  job_name        = "spring"
+  metrics_path    = "/actuator/prometheus"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.instance.receiver]
+}
+
+prometheus.scrape "rabbitmq" {
+  targets         = [{"__address__" = "rabbitmq:15692"}]
+  job_name        = "rabbitmq"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.instance.receiver]
+}
+
+// 컨테이너 ID가 이름에 들어가면 다시 켤 때마다 다른 지표로 쌓인다.
+prometheus.relabel "instance" {
+  rule {
+    target_label = "instance"
+    replacement  = "app"
+  }
+
+  forward_to = [prometheus.remote_write.monitoring.receiver]
+}
+
+prometheus.remote_write "monitoring" {
+  endpoint {
+    url = "http://" + sys.env("MONITORING_HOST") + ":9090/api/v1/write"
+  }
+}
+
+// --- 로그 ---
+
+local.file_match "containers" {
+  path_targets = [{"__path__" = "/var/lib/docker/containers/*/*-json.log"}]
+}
+
+loki.source.file "containers" {
+  targets    = local.file_match.containers.targets
+  forward_to = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+  // Docker가 남긴 한 줄: {"log":"...","stream":"stdout","attrs":{"com.docker.compose.service":"blue"},"time":"..."}
+  stage.json {
+    expressions = {
+      line    = "log",
+      time    = "time",
+      service = "attrs.\"com.docker.compose.service\"",
+    }
+  }
+
+  stage.labels {
+    values = {service = ""}
+  }
+
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+
+  stage.output {
+    source = "line"
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  // 오류의 여러 줄을 하나로 묶는다. Spring의 새 기록은 날짜로 시작한다.
+  stage.match {
+    selector = "{service=~\"blue|green\"}"
+
+    stage.multiline {
+      firstline     = "^\\d{4}-\\d{2}-\\d{2}T"
+      max_wait_time = "3s"
+    }
+
+    stage.regex {
+      expression = "^\\S+\\s+(?P<level>[A-Z]+)\\s"
+    }
+
+    stage.labels {
+      values = {level = ""}
+    }
+  }
+
+  forward_to = [loki.write.monitoring.receiver]
+}
+
+loki.write "monitoring" {
+  endpoint {
+    url = "http://" + sys.env("MONITORING_HOST") + ":3100/loki/api/v1/push"
+  }
+
+  external_labels = {instance = "app"}
+}

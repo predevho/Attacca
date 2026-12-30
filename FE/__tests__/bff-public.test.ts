@@ -44,7 +44,7 @@ describe('BFF 공개 라우트', () => {
 
     await GET(new Request('http://x/api/bff/public/performances?scope=UPCOMING&size=3'));
 
-    expect(String(f.mock.calls[0][0])).toContain('/api/public/performances?scope=UPCOMING');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/public/performances?scope=UPCOMING');
   });
 
   it('게시글 목록은 sort를 전달한다', async () => {
@@ -54,7 +54,7 @@ describe('BFF 공개 라우트', () => {
 
     await GET(new Request('http://x/api/bff/public/feed/posts?sort=POPULAR&size=8'));
 
-    expect(String(f.mock.calls[0][0])).toContain('/api/public/feed/posts?sort=POPULAR');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/public/feed/posts?sort=POPULAR');
   });
 
   it('공개 라우트는 쿠키를 읽지 않는다', async () => {
@@ -93,8 +93,8 @@ describe('BFF 달력 합본', () => {
 
   it('공연과 공지를 각각 조회해 시각순 한 벌로 합친다', async () => {
     const f = vi.fn(async (url: string) =>
-      String(url).includes('/api/public/performances')
-        ? beJson(pageBody([PERFORMANCE]))
+      String(url).includes('/api/v1/public/performances')
+        ? beJson({ success: true, data: { items: [PERFORMANCE], nextCursor: null }, error: null })
         : beJson(pageBody([NOTICE])));
     vi.stubGlobal('fetch', f);
     const { GET } = await import('@/app/api/bff/public/calendar/route');
@@ -124,8 +124,8 @@ describe('BFF 달력 합본', () => {
   it('한쪽이라도 실패하면 반쪽 달력을 그리지 않는다', async () => {
     // 빠진 일정이 "없는 일정"으로 보이면 안 된다.
     const f = vi.fn(async (url: string) =>
-      String(url).includes('/api/public/performances')
-        ? beJson(pageBody([PERFORMANCE]))
+      String(url).includes('/api/v1/public/performances')
+        ? beJson({ success: true, data: { items: [PERFORMANCE], nextCursor: null }, error: null })
         : beJson({ success: false, data: null, error: { resultCode: '500-01', code: 'X', message: '실패' } }, 500));
     vi.stubGlobal('fetch', f);
     const { GET } = await import('@/app/api/bff/public/calendar/route');

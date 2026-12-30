@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 
 const push = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), useParams: () => ({ id: '3' }) }));
+const replace = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace }), useParams: () => ({ id: '3' }) }));
 
 const getBff = vi.fn(); const postBff = vi.fn(); const deleteBff = vi.fn();
 vi.mock('@/lib/api', () => ({
@@ -15,7 +16,7 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/chat/stompClient', () => ({
   createChatSocket: () => ({
     connect: () => {}, disconnect: () => {},
-    subscribeRoom: () => () => {}, send: () => {},
+    subscribeRoom: () => () => {},
   }),
 }));
 
@@ -28,7 +29,7 @@ const groupRoom = {
     { id: 1, nickname: '나', verified: false, online: true },
     { id: 7, nickname: '정하윤', verified: true, online: false },
   ],
-  createdAt: '',
+  createdAt: '', phase: 'OPEN', blockedByMe: false, invited: [] as { id: number; nickname: string; verified: boolean }[],
 };
 const directRoom = { ...groupRoom, type: 'DIRECT', title: null };
 
@@ -46,7 +47,7 @@ function mockRoom(room: unknown) {
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  push.mockReset(); getBff.mockReset(); postBff.mockReset(); deleteBff.mockReset();
+  push.mockReset(); replace.mockReset(); getBff.mockReset(); postBff.mockReset(); deleteBff.mockReset();
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -56,6 +57,19 @@ describe('그룹 대화창', () => {
     render(<ChatRoomPage />);
     const panel = await screen.findByRole('group', { name: '참여자' });
     expect(within(panel).getByText('정하윤')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['바로 참여한 사람', { ...groupRoom, participants: [...groupRoom.participants, { id: 9, nickname: '김첼로', verified: false, online: false }] }, '김첼로 님이 참여했습니다.'],
+    ['수락해야 하는 사람', { ...groupRoom, invited: [{ id: 9, nickname: '김첼로', verified: false }] }, '김첼로 님에게 초대를 보냈습니다. 수락하면 참여합니다.'],
+  ])('%s에게 맞는 결과를 알린다', async (_name, after, text) => {
+    mockRoom(groupRoom);
+    postBff.mockResolvedValue({ ok: true, data: after });
+    render(<ChatRoomPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '초대' }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '김첼로' } });
+    fireEvent.click(await screen.findByRole('button', { name: /김첼로/ }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it('초대로 회원을 찾아 넣는다', async () => {
@@ -71,6 +85,27 @@ describe('그룹 대화창', () => {
 
     await waitFor(() => expect(postBff).toHaveBeenCalledWith(
       '/api/bff/chat/rooms/3/participants', { memberIds: [9] }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '초대' })).toHaveFocus());
+  });
+
+  it('나가는 중에는 다시 눌러도 한 번만 보낸다', async () => {
+    vi.stubGlobal('confirm', () => true);
+    mockRoom(groupRoom);
+    deleteBff.mockReturnValue(new Promise(() => {}));
+    render(<ChatRoomPage />);
+    const leave = await screen.findByRole('button', { name: '나가기' });
+    fireEvent.click(leave);
+    fireEvent.click(leave);
+    expect(deleteBff).toHaveBeenCalledTimes(1);
+  });
+
+  it('이미 방에 있는 사람은 고를 수 없다', async () => {
+    mockRoom({ ...groupRoom, participants: [...groupRoom.participants, { id: 9, nickname: '김첼로', verified: false, online: false }] });
+    render(<ChatRoomPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '초대' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: '닉네임으로 회원 찾기' }), { target: { value: '첼로' } });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(await screen.findByRole('button', { name: /김첼로.*참여 중/ })).toBeDisabled();
   });
 
   it('나가면 목록으로 돌아간다', async () => {
@@ -81,7 +116,7 @@ describe('그룹 대화창', () => {
     render(<ChatRoomPage />);
     fireEvent.click(await screen.findByRole('button', { name: '나가기' }));
     await waitFor(() => expect(deleteBff).toHaveBeenCalledWith('/api/bff/chat/rooms/3/participants/me'));
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/chat'));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/chat'));
   });
 });
 

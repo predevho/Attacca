@@ -4,12 +4,11 @@ import com.back.domain.member.dto.MemberDisplay;
 import com.back.domain.member.service.MemberQueryService;
 import com.back.domain.verifiedperformer.dto.response.ApplicationResponse;
 import com.back.domain.verifiedperformer.entity.VerificationStatus;
+import com.back.global.common.CursorPage;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,9 +30,9 @@ public class VerificationReviewService {
 
     /** 상태별 신청 목록 + 신청자 표시정보(배치 조회라 N+1 없음). */
     @Transactional(readOnly = true)
-    public Page<ApplicationResponse> getApplications(VerificationStatus status, Pageable pageable) {
-        Page<ApplicationResponse> page = verifiedPerformerService.getApplications(status, pageable);
-        Set<Long> memberIds = page.getContent().stream()
+    public CursorPage<ApplicationResponse, Long> getApplications(VerificationStatus status, Long cursor, int size) {
+        CursorPage<ApplicationResponse, Long> page = verifiedPerformerService.getApplications(status, cursor, size);
+        Set<Long> memberIds = page.items().stream()
                 .map(ApplicationResponse::memberId).collect(Collectors.toSet());
         Map<Long, MemberDisplay> displays = memberQueryService.findDisplaysByIds(memberIds);
         // 탈퇴 등으로 표시정보가 없으면 null 그대로 둔다 — 화면이 회원 번호로 되돌아간다.

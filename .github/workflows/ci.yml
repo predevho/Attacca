@@ -4,23 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
-  # 코드는 그대로인데 이미지를 다시 구워야 할 때가 있다.
-  # 예: NEXT_PUBLIC_BE_WS_URL 같은 빌드 시점 변수만 바뀐 경우 —
-  # 그 값은 번들에 박히므로 변수만 고쳐서는 아무 일도 일어나지 않는다.
-  # Actions 탭에서 "Run workflow"로 부른다.
   workflow_dispatch:
 
 # 모노레포지만 워크플로 파일을 나누지 않는다.
 # 파일을 나누면 BE와 FE가 같이 바뀐 커밋에서 실행 순서가 보장되지 않아,
 # API 계약이 바뀐 배포 때 깨진 창이 생긴다. 한 워크플로 안에서 job 단위로 감지하고
 # needs로 순서를 강제한다.
+permissions:
+  contents: read
+
 jobs:
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # 바뀐 파일 목록을 읽는다
     outputs:
       be: ${{ steps.filter.outputs.be }}
       fe: ${{ steps.filter.outputs.fe }}
       deploy: ${{ steps.filter.outputs.deploy }}
+      monitoring: ${{ steps.filter.outputs.monitoring }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -34,16 +37,25 @@ jobs:
               - 'FE/**'
               - '.github/workflows/ci.yml'
             deploy:
-              - 'deploy/**'
+              - 'deploy/*'
+              - 'deploy/{alloy,nginx,rabbitmq,test}/**'
+              - 'docker-compose.prod.yml'
               - '.github/workflows/ci.yml'
+            monitoring:
+              - 'deploy/monitoring/**'
+              - 'deploy/common.sh'
 
+  # 가짜 앱으로 블루/그린 배포를 끝까지 돌려 본다. 켜지지 않는 버전, 바꾼 뒤 오류를 내는 버전, 인증서 발급까지 본다.
   deployment-scripts:
     needs: changes
-    if: needs.changes.outputs.deploy == 'true'
+    if: needs.changes.outputs.deploy == 'true' || needs.changes.outputs.monitoring == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: bash deploy/test-update.sh
+      - run: shellcheck -x deploy/*.sh deploy/monitoring/*.sh deploy/test/*.sh infra/init-db.sh
+      # 실제 서버에서도 root로 실행한다(SSM). 인증서 폴더는 root만 읽을 수 있다.
+      - run: sudo bash deploy/test/run.sh
 
   backend:
     needs: changes
@@ -57,7 +69,7 @@ jobs:
           java-version: '21'
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
-      # 테스트는 H2 test 프로파일에서 돈다. MySQL 서비스 컨테이너가 필요 없다.
+      # 테스트가 PostgreSQL 컨테이너를 직접 띄운다(Testcontainers). 러너에 Docker가 있어 따로 준비할 것이 없다.
       - run: ./gradlew test
         working-directory: BE
 
@@ -88,37 +100,23 @@ jobs:
       - run: npm run build
         working-directory: FE
 
-  # 이미지를 여기서 굽고 GHCR에 올린다. 서버는 받아 쓰기만 한다.
-  #
-  # 왜 서버에서 안 굽는가: t3.micro(1GB)에서 Gradle과 Next를 빌드하면 스왑을 긁으며
-  # 오래 걸리고, 빌드 캐시가 5GB까지 불어나 디스크를 먹었다. 빌드를 밖으로 빼면
-  # 서버가 할 일은 pull과 컨테이너 교체뿐이다.
-  #
-  # 배포 트리거는 여기 없다. 서버의 systemd 타이머가 2분마다 새 이미지를 확인하고
-  # 스스로 갱신한다(deploy/update.sh). 그래서 EC2에 인바운드 포트를 하나도
-  # 열지 않아도 되고, GitHub에 서버 자격증명을 두지 않아도 된다.
+  # 화면은 Vercel이 직접 빌드하므로 백엔드 이미지만 굽는다. 서버는 받아 쓰기만 한다.
   images:
-    needs: [changes, backend, frontend]
-    # 문서만 바뀐 커밋은 굽지 않는다. 한쪽만 바뀌었어도 **둘 다** 굽는다 —
-    # `latest` 두 개가 항상 같은 커밋을 가리켜야 API 계약이 바뀐 배포에서
-    # BE 신버전 + FE 구버전 같은 조합이 생기지 않는다(위 changes job 주석과 같은 이유).
+    needs: [changes, deployment-scripts, backend, frontend]
     if: >-
       always()
-      && needs.backend.result != 'failure' && needs.frontend.result != 'failure'
+      && needs.changes.result == 'success'
+      && needs.deployment-scripts.result != 'failure' && needs.backend.result != 'failure' && needs.frontend.result != 'failure'
+      && github.ref == 'refs/heads/main'
       && (github.event_name == 'workflow_dispatch'
-          || (github.event_name == 'push' && github.ref == 'refs/heads/main'
-              && (needs.changes.outputs.be == 'true' || needs.changes.outputs.fe == 'true')))
+          || (github.event_name == 'push'
+              && (needs.changes.outputs.be == 'true' || needs.changes.outputs.deploy == 'true')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    strategy:
-      matrix:
-        include:
-          - name: be
-            context: ./BE
-          - name: fe
-            context: ./FE
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -128,31 +126,55 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        id: build
         with:
-          context: ${{ matrix.context }}
+          context: ./BE
           push: true
-          # latest는 타이머가 보는 태그, sha는 어떤 커밋이 떠 있는지 되짚기 위한 것.
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/attacca-${{ matrix.name }}:latest
-            ghcr.io/${{ github.repository_owner }}/attacca-${{ matrix.name }}:${{ github.sha }}
+          # 켜 두면 푸시마다 태그 없는 버전이 더 생겨, 아래에서 최근 이미지까지 지워진다.
+          provenance: false
+          tags: ghcr.io/${{ github.repository_owner }}/attacca-be:${{ github.sha }}
+          # 서버가 요청한 커밋으로 만든 이미지인지 이 값으로 확인한다.
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.title=attacca-${{ matrix.name }}
-          # NEXT_PUBLIC_*은 번들에 박히므로 굽는 시점에 넣어야 한다. BE는 이 값을 무시한다.
-          # 접속 주소가 바뀌면 저장소 Variables의 NEXT_PUBLIC_BE_WS_URL을 고칠 것.
-          build-args: |
-            NEXT_PUBLIC_BE_WS_URL=${{ vars.NEXT_PUBLIC_BE_WS_URL }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+          cache-from: type=gha,scope=be
+          cache-to: type=gha,scope=be,mode=max
 
-      # 커밋마다 :<sha> 태그가 생기는데 지우는 장치가 없으면 무한히 쌓인다.
-      # 최근 10개만 남긴다 — 되짚거나 롤백할 만한 범위는 그 정도면 충분하고,
-      # :latest 는 항상 최신이라 삭제 대상에 들지 않는다.
+      # 되돌릴 만한 최근 10개만 남긴다.
       - uses: actions/delete-package-versions@v5
-        continue-on-error: true   # 정리에 실패했다고 배포를 막지는 않는다
+        continue-on-error: true
         with:
-          package-name: attacca-${{ matrix.name }}
+          package-name: attacca-be
           package-type: container
           min-versions-to-keep: 10
           delete-only-untagged-versions: false
+
+  # AWS를 만들고 저장소 Variables에 DEPLOY_ENABLED=true를 넣기 전에는 배포하지 않는다.
+  deploy:
+    needs: images
+    if: always() && needs.images.result == 'success' && vars.DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: app
+      revision: ${{ github.sha }}
+      digest: ${{ needs.images.outputs.digest }}
+    secrets: inherit
+
+  deploy-monitoring:
+    needs: [changes, deployment-scripts]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.changes.outputs.monitoring == 'true' && vars.DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: monitoring
+      revision: ${{ github.sha }}
+    secrets: inherit

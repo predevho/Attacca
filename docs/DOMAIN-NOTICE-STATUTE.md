@@ -35,7 +35,7 @@ com.back.domain.notice
 | `content` | String | 본문. non-null, ≤5000 |
 | `scheduledAt` | LocalDateTime | **nullable.** 값이 있으면 달력에 뜬다(§5) |
 | `place` | String | 일정 장소. ≤200, nullable |
-| `pinned` | boolean | 홈 캐러셀 노출 여부. 기본 false, non-null |
+| `pinned` | boolean | 홈 맨 위 고정 공지 노출 여부. 기본 false, non-null |
 | `coverImageKey` | String | 커버 이미지 key(FileService). nullable |
 | `sourceName` | String | 외부 출처 이름. ≤200, nullable |
 | `sourceUrl` | String | 외부 원문 링크. http·https만 허용, ≤500, nullable |
@@ -49,9 +49,9 @@ com.back.domain.notice
 
 | 값 | 뜻 | 홈에서의 쓰임 |
 |---|---|---|
-| `NOTICE` | 공지 | 캐러셀 배지 "공지" |
-| `NEWS` | 소식 | 캐러셀 배지 "뉴스" |
-| `EVENT` | 운영 일정 | 캐러셀 + 달력 |
+| `NOTICE` | 공지 | 홈 고정 공지, 상세 배지 "공지" |
+| `NEWS` | 소식 | 홈 고정 공지, 상세 배지 "뉴스" |
+| `EVENT` | 운영 일정 | 홈 고정 공지 + 달력 |
 
 * `type`은 **표시 분류**이지 데이터 제약이 아니다. `NOTICE`에 `scheduledAt`을 넣으면 달력에 뜬다(§5). 단 `EVENT` 등록 시에는 `scheduledAt`을 요구한다(§3) — 날짜 없는 일정은 의미가 없기 때문이다.
 * 인덱스: `(deletedAt, scheduledAt)`(달력 범위 조회), `(deletedAt, pinned, createdAt)`(캐러셀). 구현 시 실제 쿼리로 확정.
@@ -83,6 +83,7 @@ com.back.domain.notice
 
 * **달력 노출 = `scheduledAt IS NOT NULL`.** 별도 플래그를 두지 않는다(CONSTITUTION §2).
 * 달력 조회는 `scheduledAt`이 주어진 범위 안에 있고 `deletedAt IS NULL`인 것만 반환한다.
+* 2026-12-30: 홈의 자동 전환 배너(캐러셀)를 없앴다. 이 문서의 "캐러셀"은 이제 홈 맨 위의 고정 공지 한 줄을 뜻한다. 표지 사진은 공지 상세에서 보인다.
 * `pinned`는 **캐러셀** 노출만 제어한다. 달력과 무관하다. 두 축은 독립이다(달력에만 뜨는 일정, 캐러셀에만 뜨는 공지, 둘 다 뜨는 것 모두 유효).
 
 ---
@@ -94,11 +95,11 @@ com.back.domain.notice
 * **경로 분리**: 공개는 `/api/public/**`, 어드민은 `/api/admin/**`. `SecurityConfig`에 `requestMatchers("/api/public/**").permitAll()`을 추가한다.
 * **컨트롤러 분리**: `NoticePublicController` / `NoticeAdminController`. 하나의 컨트롤러에서 인증 여부로 분기하지 않는다.
 * **DTO 분리**: 공개 응답은 어드민 응답과 **다른 클래스**를 쓴다. 필드는 화이트리스트다 — 넣기로 정한 것만 들어간다.
-* **공개 응답에 넣지 않는 것**(모든 도메인 고정): 회원 식별자(`authorId`·회원 `id`), 이메일·loginId, 내부 상태(`deletedAt` 등), 수정 시각, 보는 사람에 종속된 값(예: FEED의 `likedByMe` — 비인증 경로에서는 계산할 수도 없고 해서도 안 된다).
-  * 이를 강제하는 장치가 `PublicMemberDisplay`(`domain.member.dto`)다 — 닉네임·인증 뱃지만 갖고 회원 id를 아예 담지 않는다. **공개 응답에 `MemberDisplay`를 그대로 쓰면 안 된다**(그 레코드는 `@JsonProperty("id")`로 회원 id를 직렬화한다).
+* **공개 응답에 넣지 않는 것**(모든 도메인 고정): 회원 식별자(`authorId`·회원 `id`. **예외**: 프로필을 비회원에게 공개한 인증 연주자의 id는 프로필로 연결하려고 넣는다, 2026-12-30), 이메일·loginId, 내부 상태(`deletedAt` 등), 수정 시각, 보는 사람에 종속된 값(예: FEED의 `likedByMe` — 비인증 경로에서는 계산할 수도 없고 해서도 안 된다).
+  * 이를 강제하는 장치가 `PublicMemberDisplay`(`domain.member.dto`)다 — 닉네임·인증 뱃지와, 위 예외에 해당할 때만 id를 갖는다. **공개 응답에 `MemberDisplay`를 그대로 쓰면 안 된다**(그 레코드는 `@JsonProperty("id")`로 회원 id를 직렬화한다).
 * **표시정보(닉네임·인증 뱃지)를 노출할지는 도메인이 판단한다.**
   * NOTICE는 담지 않는다 — 공지는 개인 명의가 아니라 운영 주체의 발언이다(CONSTITUTION §3).
-  * PERFORMANCE·FEED는 담는다 — 누가 여는 공연이고 누가 쓴 글인지가 콘텐츠의 일부다. 단 회원 id는 위 규칙대로 나가지 않는다.
+  * PERFORMANCE·FEED는 담는다 — 누가 여는 공연이고 누가 쓴 글인지가 콘텐츠의 일부다. 단 회원 id는 위 예외가 아니면 나가지 않는다.
 * **공개는 읽기 전용**: `/api/public/**` 아래에 쓰기(POST/PUT/DELETE) 엔드포인트를 두지 않는다.
 * **쿼리 파라미터 enum은 상수명 그대로 대문자**로 받는다(`?scope=PINNED`). 소문자는 400-01 — 기존 도메인과 동일(CONTEXT 주의사항).
 
@@ -137,8 +138,8 @@ com.back.domain.notice
 * 홈 달력은 **공연 + 일정**을 함께 보여주지만, 이를 합친 응답을 BE가 만들지 않는다(CONSTITUTION §3, ARCHITECTURE-CONSTITUTION §2).
 * BE는 도메인별 공개 범위 조회만 제공한다:
   * `GET /api/public/notices?scope=SCHEDULED&from=&to=` (이 문서)
-  * `GET /api/public/performances?scope=SCHEDULED&from=&to=` (2026-09-08 구현, PERFORMANCE-STATUTE §12)
-  * 두 경로의 `scope=SCHEDULED`와 `from`/`to` 규약(`[from, to)`)은 일부러 같게 맞췄다 — BFF가 같은 모양으로 두 번 호출해 합치기만 하면 된다.
+  * `GET /api/v1/public/performances?scope=SCHEDULED&from=&to=` (2026-09-08 구현, PERFORMANCE-STATUTE §12)
+  * 두 경로의 `scope=SCHEDULED`와 `from`/`to` 규약(`[from, to)`)은 일부러 같게 맞췄다 — BFF가 같은 조건으로 두 번 호출해 합친다. 이어 읽는 방식은 다르다(공연은 커서, 공지는 쪽 번호). 공지는 그 도메인을 고칠 때 맞춘다.
 * FE의 BFF(`/api/bff/public/calendar`)가 둘을 호출해 화면용 한 벌로 합친다. 점 색·정렬·라벨 등 표시 규칙은 전적으로 FE에 둔다.
 
 ---

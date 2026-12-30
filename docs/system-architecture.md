@@ -2,86 +2,77 @@
 
 ## 문서 목적
 
-이 문서는 현재 운영 중인 Attacca의 배포 경계와 요청 흐름을 설명한다. README와 포트폴리오에서 사용하는 시스템 아키텍처의 기준 문서이며, 미래에 도입하지 않은 인프라를 현재 구성처럼 표현하지 않는다.
+배포 경계와 요청 흐름을 설명하는 기준 문서다. README와 포트폴리오는 이 문서를 따른다.
 
-## 현재 구성
+> **상태 (2026-12-30)**: 코드와 설정은 만들었고 PC에서 시험했다. 실제 AWS에는 아직 만들지 않았다. 2026년 9월의 옛 운영 환경(MySQL, 단일 백엔드)은 내렸다. 운영을 시작하기 전에는 이 그림을 "운영 중"이라고 표현하지 않는다.
+
+## 구성
 
 ```mermaid
 flowchart TB
     subgraph Client[사용자 브라우저]
         UI["Next.js 화면"]
-        Chat["STOMP WebSocket 클라이언트"]
+        Chat["STOMP 클라이언트"]
     end
 
-    subgraph Vercel[Vercel]
-        BFF["Next.js BFF<br/>httpOnly cookie -> Bearer"]
+    subgraph Vercel["Vercel (서울)"]
+        BFF["Next.js BFF<br/>httpOnly cookie → Bearer"]
     end
 
-    subgraph EC2[AWS EC2 단일 인스턴스]
-        Proxy["Nginx<br/>TLS / API routing / WebSocket upgrade"]
-        App["Spring Boot BE<br/>REST + STOMP Simple Broker"]
-        Cache["Redis 7<br/>refresh session allowlist + TTL"]
-        Files["Docker volume<br/>local uploads"]
-        RollbackFE["FE container<br/>rollback candidate only"]
+    subgraph AWS["AWS 서울"]
+        subgraph App["앱 서버 EC2 t3.small"]
+            Proxy["Nginx<br/>TLS · blue/green 전환"]
+            Blue["Spring Boot blue"]
+            Green["Spring Boot green"]
+            MQ["RabbitMQ<br/>채팅 전달"]
+            Cache["Redis<br/>로그인 세션 · 접속 상태"]
+            Alloy["Alloy<br/>지표 · 로그 수집"]
+        end
+        subgraph Mon["모니터링 서버 EC2 t3.micro"]
+            Grafana["Prometheus · Loki · Grafana"]
+        end
+        RDS[("RDS PostgreSQL 17")]
+        S3[("S3")]
+        CDN["CloudFront"]
     end
 
-    RDS["AWS RDS<br/>MySQL 8.4 · Flyway migrations"]
     OAuth["Kakao OAuth2"]
+    Notify["Discord · 이메일"]
 
-    UI -->|"HTTPS"| BFF
+    UI -->|"화면 · API"| BFF
     BFF -->|"HTTPS + Bearer"| Proxy
-    BFF -->|"OAuth authorize start"| OAuth
-    OAuth -->|"Callback to Vercel BFF"| BFF
-    BFF -->|"GET /api/bff/chat/ws-token"| Chat
-    Chat -->|"WSS /ws + STOMP Bearer"| Proxy
-    Proxy --> App
-    App --> RDS
-    App --> Cache
-    App --> Files
+    BFF -->|"로그인"| OAuth
+    Chat -->|"WSS /ws"| Proxy
+    UI -->|"서명된 주소로 업로드"| S3
+    CDN -->|"파일"| UI
+    S3 --> CDN
+    Proxy -->|"지금 버전"| Blue
+    Proxy -.->|"배포 후 전환"| Green
+    Blue & Green --> RDS & Cache & MQ & S3
+    Alloy --> Grafana
+    Grafana --> Notify
 ```
 
 ## 요청 흐름
 
-1. 브라우저의 일반 API 요청은 Vercel의 Next.js BFF가 받고, BFF는 httpOnly `access_token` 쿠키를 읽어 `Authorization: Bearer` 헤더로 변환한다.
-2. Nginx는 API 요청을 EC2의 Spring Boot BE로 전달한다. Spring Security가 access token을 검증한다.
-3. BE는 영속 데이터에 AWS RDS MySQL, refresh session에 Redis, 업로드 파일에 EC2 Docker volume을 사용한다. 인증 쿠키는 30분 JWT `access_token`과 14일 opaque session ID `refresh_session`이며 둘 다 HttpOnly다. Redis에는 refresh session 원문이 아니라 SHA-256 기반 키와 회원 연결 정보를 TTL로 저장한다.
-4. OAuth 로그인은 Vercel의 Kakao 시작 경로에서 인가를 시작하고, Kakao callback은 Vercel BFF로 돌아온다.
-5. 채팅은 FE가 Vercel BFF의 `/api/bff/chat/ws-token`에서 httpOnly access cookie의 값을 받아 STOMP `CONNECT` 헤더에 Bearer로 넣고, 브라우저가 `wss://api.attacca.site/ws`에 직접 연결한다. 이 특수 경로는 토큰을 브라우저 JavaScript에 노출하는 트레이드오프가 있다.
-6. WebSocket handshake origin allowlist와 STOMP 인증/인가는 BE의 `WebSocketConfig` 및 `StompAuthChannelInterceptor`가 처리한다. Nginx는 TLS 종료·요청 전달·WebSocket upgrade를 담당한다.
-7. 채팅은 단일 BE 인스턴스의 인메모리 Simple Broker를 사용한다.
+1. **일반 API**: 브라우저는 Vercel의 BFF만 부른다. BFF가 httpOnly 쿠키의 access를 `Authorization: Bearer`로 바꿔 `api.attacca.site`로 보낸다. 백엔드는 요청마다 로그인 세션(Redis)과 회원(DB)을 확인한다.
+2. **로그인**: access는 30분, refresh는 7일이고 재발급할 때마다 바뀐다. 로그인한 기기마다 세션이 하나씩 있다. 규칙은 `DOMAIN-COMMON-STATUTE.md` §4다.
+3. **채팅**: 화면이 BFF에서 access를 받아 `wss://api.attacca.site/ws`에 직접 연결한다. 이 경로만 토큰을 브라우저 JavaScript에 내준다. 메시지는 REST로 저장하고, 저장된 메시지를 RabbitMQ가 참여자들에게 전달한다.
+4. **파일**: 백엔드가 서명된 주소를 주면 브라우저가 S3에 직접 올린다. 백엔드가 크기와 형식을 확인한 파일만 CloudFront로 열린다.
+5. **배포**: GitHub Actions가 이미지를 GHCR에 올리고 SSM으로 배포를 시킨다. 새 버전을 쉬는 자리에 띄워 확인한 뒤 Nginx를 바꾸고, 5분 안에 이상이 있으면 되돌린다.
+6. **모니터링**: Alloy가 지표와 로그를 모니터링 서버로 보낸다. Grafana가 이상을 Discord와 이메일로 알린다.
 
-## 경계와 보류 항목
+## 한계
 
-| 항목 | 현재 상태 | 포트폴리오 표현 |
-|---|---|---|
-| Frontend | Vercel 운영 | 현재 운영 구성 |
-| EC2 FE | 컨테이너 유지, rollback 후보 | 공개 FE와 구분해 rollback 후보로 표시 |
-| API·WebSocket | EC2 Nginx + Spring Boot | 현재 운영 구성 |
-| Refresh session | Redis allowlist + TTL | 현재 운영 구성 |
-| 업로드 | EC2 Docker volume | 현재 운영 구성, 백업/S3는 미검증 |
-| Database | AWS RDS MySQL 8.4 운영 | 현재 운영 구성, EC2 외부 관리형 DB |
-| Blue/Green | 미도입 | 외부 STOMP broker relay와 공유 presence 선행 |
-
-## Figma 표현 기준
-
-Figma 산출물은 이 문서의 구조를 포트폴리오용으로 시각화한다.
-
-- **레이어 1: Client** — 브라우저, Next.js 화면, STOMP 클라이언트
-- **레이어 2: Delivery** — Vercel BFF와 EC2 Nginx
-- **레이어 3: Application** — Spring Boot REST, STOMP Simple Broker
-- **레이어 4: State** — AWS RDS MySQL, EC2 Redis, EC2 Docker volume
-- **외부 연동** — Kakao OAuth2
-- **표현 규칙** — 실선은 현재 요청 흐름, 점선은 확장 검토 항목, 미도입 인프라는 회색 주석으로 표시
-
-Figma에서는 API와 WebSocket 흐름을 서로 다른 선으로 구분하고, Redis의 `refresh session` 저장과 RDS의 영속 데이터 저장을 별도 노드로 표현한다. RDS는 현재 운영 구성이다. Blue/Green·외부 STOMP broker·공유 presence만 현재 구성과 분리해 “Future consideration” 영역에 둔다. EC2 FE는 공개 경로가 아닌 rollback 후보로만 표시한다.
+| 항목 | 내용 |
+|---|---|
+| 앱 서버 | 한 대다. 블루/그린은 배포 중의 중단만 막고 서버 장애는 막지 못한다 |
+| RDS | 한 곳(단일 AZ)이다. 장애가 나면 백업에서 되살린다(7일 보관) |
+| 채팅 연결 | 배포할 때 한 번 다시 이어진다. 놓친 메시지는 화면이 채운다 |
+| 모니터링 | 이 서버까지 멈추는 경우는 외부 접속 확인 서비스가 알린다(아직 등록 전) |
 
 ## 참고
 
-- [AIBE6 FinalProject Team05 BE](https://github.com/predevho/AIBE6_FinalProject_Team05_BE) — 프로젝트 소개·기술 스택·시스템 아키텍처·ERD를 앞에 배치하는 README 구성 참고
-
-## Figma 산출물
-
-- [Attacca 시스템 아키텍처](https://www.figma.com/design/zMipjdKveCpZY3HqIDYaQx/Pokade-%25EB%2590%259C%25ED%2591%259C---%25EC%2586%25AC%25EB%259D%25BC%25EC%259D%B4%25EB%2593%259C-%25EC%2586%258C%25EC%258A%A4?node-id=74-3&p=f) — 기존 Pokade 파일의 `Attacca Architecture` 페이지
-- Page 1의 기존 Pokade 프레임은 유지하고, 복사 프레임 `77:2`의 내용만 Attacca 기준으로 수정했다.
-- [Attacca Page 1 아키텍처 (운영)](https://www.figma.com/design/zMipjdKveCpZY3HqIDYaQx?node-id=77-2&p=f) — Vercel 공개 FE·EC2 Nginx/Spring Boot/Redis/로컬 볼륨·별도 AWS RDS MySQL·Kakao OAuth2 기준의 대표 산출물
-- 기존 `Attacca Architecture` 독립 페이지는 레이어 중심의 보조 프레임으로 유지한다.
+- 절차: `docs/DEPLOY.md`
+- 결정 이유와 비용: `docs/superpowers/specs/2026-12-25-new-infrastructure-design.md`
+- 옛 운영 환경: `docs/ops/2026-09-old-deployment.md`, `docs/ops/inventory/2026-09-21-production-state.md`. Figma 그림은 옛 구성을 그린 것이라 새로 그려야 한다.

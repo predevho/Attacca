@@ -14,23 +14,20 @@ import com.back.domain.verifiedperformer.service.VerifiedPerformerService;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
 import com.back.global.storage.FileService;
-import com.back.global.storage.StoredFile;
 import com.back.global.security.token.TokenIssuer;
 import com.back.domain.member.dto.response.TokenPairResponse;
 import java.util.Set;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * 회원 프로필 서비스. 프로필은 가입 시 만들지 않고 첫 수정/업로드 때 생성한다(lazy upsert).
  * 파일은 FileService만 경유한다(FileStorage 직접 호출 금지).
  */
 @Service
+@RequiredArgsConstructor
 public class MemberProfileService {
-
-    private static final String PROFILE_IMAGE_DIRECTORY = "profile";
 
     private final MemberRepository memberRepository;
     private final MemberProfileRepository memberProfileRepository;
@@ -40,26 +37,7 @@ public class MemberProfileService {
     private final VerifiedPerformerService verifiedPerformerService;
     private final MemberConsentService consentService;
     private final TokenIssuer tokenIssuer;
-
-    public MemberProfileService(MemberRepository memberRepository,
-            MemberProfileRepository memberProfileRepository, FileService fileService,
-            VerifiedPerformerService verifiedPerformerService, MemberConsentService consentService) {
-        this(memberRepository, memberProfileRepository, fileService, verifiedPerformerService,
-                consentService, null);
-    }
-
-    @Autowired
-    public MemberProfileService(MemberRepository memberRepository,
-            MemberProfileRepository memberProfileRepository, FileService fileService,
-            VerifiedPerformerService verifiedPerformerService, MemberConsentService consentService,
-            TokenIssuer tokenIssuer) {
-        this.memberRepository = memberRepository;
-        this.memberProfileRepository = memberProfileRepository;
-        this.fileService = fileService;
-        this.verifiedPerformerService = verifiedPerformerService;
-        this.consentService = consentService;
-        this.tokenIssuer = tokenIssuer;
-    }
+    private final MemberNicknames nicknames;
 
     @Transactional(readOnly = true)
     public MemberIdentityResponse getMyIdentity(Long memberId) {
@@ -67,43 +45,42 @@ public class MemberProfileService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         boolean verified = verifiedPerformerService.isVerified(memberId);
         return new MemberIdentityResponse(
-                member.getId(), member.getNickname(), member.getRole(), verified);
+                member.getId(), member.displayNickname(), member.getRole(), verified, member.getPassword() != null);
     }
 
-    /** 인증 principal의 회원만 대상으로 닉네임을 부분 수정한다. 중복은 기존 회원 에러 코드를 유지한다. */
+    /** 내 닉네임을 바로 바꾼다. 인증 연주자는 관리자의 승인을 받아야 하므로 거절한다. */
     @Transactional
     public MemberIdentityResponse updateNickname(Long memberId, UpdateNicknameRequest request) {
-        Member member = completeNickname(memberId, request);
-        boolean verified = verifiedPerformerService.isVerified(memberId);
-        return new MemberIdentityResponse(member.getId(), member.getNickname(), member.getRole(), verified);
+        Member member = lockActive(memberId);
+        if (verifiedPerformerService.isVerified(memberId)) {
+            throw new BusinessException(ErrorCode.NICKNAME_NEEDS_APPROVAL);
+        }
+        changeNickname(member, request.nickname());
+        return new MemberIdentityResponse(member.getId(), member.displayNickname(), member.getRole(), false,
+                member.getPassword() != null);
     }
 
+    /** 소셜 가입의 마지막 단계. 닉네임과 필수 동의를 저장하고 로그인시킨다. 한 번만 성공한다. */
     @Transactional
-    public TokenPairResponse completeOnboarding(Long memberId, UpdateNicknameRequest request) {
-        Member current = memberRepository.findById(memberId)
+    public TokenPairResponse completeOnboarding(Long memberId, UpdateNicknameRequest request,
+            String userAgent) {
+        Member member = memberRepository.findByIdForUpdate(memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
-        if (current.isOnboardingComplete()) {
-            throw new BusinessException(ErrorCode.INVALID_TOKEN_TYPE, "이미 완료된 온보딩 티켓입니다.");
+        if (!member.isActive() || member.isOnboardingComplete()) {
+            throw new BusinessException(ErrorCode.REVOKED_TOKEN);
         }
-        Member member = completeNickname(memberId, request);
-        TokenIssuer.IssuedTokens tokens = tokenIssuer.issue(member.getId(), member.getRole());
-        return new TokenPairResponse(tokens.accessToken(), tokens.refreshSession());
+        consentService.requireAgreed(request.agreedTerms(), request.agreedPrivacy());
+        changeNickname(member, request.nickname());
+        consentService.recordRequired(member.getId());
+        member.completeOnboarding();
+        // 닉네임이 겹쳐 저장에 실패할 것이면 로그인 세션을 만들기 전에 실패한다.
+        memberRepository.flush();
+        return TokenPairResponse.of(tokenIssuer.issue(member.getId(), userAgent));
     }
 
-    private Member completeNickname(Long memberId, UpdateNicknameRequest request) {
-        Member member = memberRepository.findById(memberId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
-        String nickname = request.nickname().trim();
-        if (!nickname.equals(member.getNickname()) && memberRepository.existsByNickname(nickname)) {
-            throw new BusinessException(ErrorCode.NICKNAME_ALREADY_EXISTS);
-        }
-        if (!member.isOnboardingComplete()) {
-            consentService.requireAgreed(request.agreedTerms(), request.agreedPrivacy());
-            consentService.recordRequired(member.getId());
-            member.completeOnboarding();
-        }
+    private void changeNickname(Member member, String nickname) {
+        nicknames.claim(nickname, member.getId());
         member.changeNickname(nickname);
-        return member;
     }
 
     @Transactional(readOnly = true)
@@ -117,7 +94,7 @@ public class MemberProfileService {
 
     @Transactional
     public ProfileResponse updateMyProfile(Long memberId, UpdateProfileRequest request) {
-        MemberProfile profile = getOrCreate(memberId);
+        MemberProfile profile = getOrCreate(lockActive(memberId));
         Set<Instrument> instruments = request.instruments() == null
                 ? Set.of()
                 : Set.copyOf(request.instruments());
@@ -126,36 +103,20 @@ public class MemberProfileService {
     }
 
     @Transactional
-    public ProfileImageResponse updateProfileImage(Long memberId, MultipartFile file) {
-        validateImage(file);
-        MemberProfile profile = getOrCreate(memberId);
-        String oldKey = profile.getProfileImageKey();
-
-        StoredFile stored = fileService.upload(file, PROFILE_IMAGE_DIRECTORY, memberId);
-        profile.changeImage(stored.storageKey());
-
-        // 새 이미지 저장이 확정된 뒤에만 옛 파일을 제거한다 — 실패해도 이미지 유실 없음.
-        if (oldKey != null) {
-            fileService.delete(oldKey);
-        }
-        return new ProfileImageResponse(stored.url());
+    public ProfileImageResponse updateProfileImage(Long memberId, Long uploadId) {
+        MemberProfile profile = getOrCreate(lockActive(memberId));
+        profile.changeImage(fileService.replaceImage(uploadId, memberId, profile.getProfileImageKey()));
+        return new ProfileImageResponse(fileService.getUrl(profile.getProfileImageKey()));
     }
 
-    /** 이미지 타입 정책은 MEMBER 도메인의 책임(DOMAIN-COMMON-STATUTE §7). 크기 상한은 전역 multipart 설정이 담당. */
-    private void validateImage(MultipartFile file) {
-        if (file == null || file.getContentType() == null
-                || !file.getContentType().startsWith("image/")) {
-            throw new BusinessException(ErrorCode.INVALID_FILE, "이미지 파일만 업로드할 수 있습니다.");
-        }
+    private Member lockActive(Long memberId) {
+        return memberRepository.lockActive(memberId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
     }
 
-    private MemberProfile getOrCreate(Long memberId) {
-        return memberProfileRepository.findByMemberId(memberId)
-                .orElseGet(() -> {
-                    Member member = memberRepository.findById(memberId)
-                            .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
-                    return memberProfileRepository.save(MemberProfile.create(member));
-                });
+    private MemberProfile getOrCreate(Member member) {
+        return memberProfileRepository.findByMemberId(member.getId())
+                .orElseGet(() -> memberProfileRepository.save(MemberProfile.create(member)));
     }
 
     private ProfileResponse toResponse(MemberProfile profile, boolean verified) {

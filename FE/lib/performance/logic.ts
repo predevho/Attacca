@@ -1,29 +1,30 @@
-import type { CursorPage } from '@/lib/feed/types';
-import type { PageResponse, Performance, PerformanceFormValues } from '@/lib/performance/types';
+import { toInputTime } from '@/lib/time/kst';
+import { isHttpUrl } from '@/lib/url';
+import type { Performance, PerformanceFormValues } from '@/lib/performance/types';
 
-/** 오프셋 페이지 응답을 커서 페이지 계약으로 변환 → useInfiniteList 재사용. cursor=페이지 번호. */
-export function toCursorPage(page: PageResponse<Performance>): CursorPage<Performance> {
-  return { items: page.content, nextCursor: page.last ? null : page.page + 1 };
-}
+export type PerformanceError = { field: keyof PerformanceFormValues; message: string };
 
-/** 클라이언트 측 폼 검증. 첫 에러 메시지 또는 null. BE PerformanceRequest 규칙과 일치. */
-export function validatePerformance(v: PerformanceFormValues): string | null {
-  if (!v.title.trim()) return '공연명을 입력해 주세요.';
-  if (v.title.length > 100) return '공연명은 100자를 넘을 수 없습니다.';
-  if (!v.performedAt) return '공연 일시를 입력해 주세요.';
-  if (!v.venue.trim()) return '장소를 입력해 주세요.';
-  if (v.venue.length > 200) return '장소는 200자를 넘을 수 없습니다.';
-  if (v.description.length > 2000) return '소개는 2000자를 넘을 수 없습니다.';
-  if (v.program.length > 2000) return '프로그램은 2000자를 넘을 수 없습니다.';
-  if (v.ticketInfo.length > 200) return '관람료 안내는 200자를 넘을 수 없습니다.';
-  if (v.ticketUrl.length > 500) return '링크는 500자를 넘을 수 없습니다.';
+/** 클라이언트 측 폼 검증. 화면에서 위에 있는 칸부터 첫 오류 하나를 돌려준다. */
+export function validatePerformance(v: PerformanceFormValues): PerformanceError | null {
+  if (!v.title.trim()) return { field: 'title', message: '공연명을 입력해 주세요.' };
+  if (v.title.length > 100) return { field: 'title', message: '공연명은 100자를 넘을 수 없습니다.' };
+  if (!v.performedAt) return { field: 'performedAt', message: '공연 일시를 입력해 주세요.' };
+  if (!v.venue.trim()) return { field: 'venue', message: '장소를 입력해 주세요.' };
+  if (v.venue.length > 200) return { field: 'venue', message: '장소는 200자를 넘을 수 없습니다.' };
+  if (v.ticketInfo.length > 200) return { field: 'ticketInfo', message: '관람료 안내는 200자를 넘을 수 없습니다.' };
+  if (v.ticketUrl.length > 500) return { field: 'ticketUrl', message: '링크는 500자를 넘을 수 없습니다.' };
+  if (v.ticketUrl.trim() && !isHttpUrl(v.ticketUrl.trim())) {
+    return { field: 'ticketUrl', message: 'http:// 또는 https://로 시작하는 주소를 적어 주세요.' };
+  }
+  if (v.program.length > 2000) return { field: 'program', message: '프로그램은 2000자를 넘을 수 없습니다.' };
+  if (v.description.length > 2000) return { field: 'description', message: '소개는 2000자를 넘을 수 없습니다.' };
   return null;
 }
 
-/** ISO LocalDateTime("2026-09-01T19:30[:ss]")을 "YYYY.MM.DD HH:mm"로. 타임존 없음(문자열 파싱). */
-export function formatDateTime(iso: string): string {
-  const [d, t = ''] = iso.split('T');
-  const [y, m, day] = d.split('-');
-  const [hh = '00', mm = '00'] = t.split(':');
-  return `${y}.${m}.${day} ${hh}:${mm}`;
+/** Performance → 수정 폼 초기값. */
+export function toFormValues(p: Performance): PerformanceFormValues {
+  return {
+    title: p.title, performedAt: toInputTime(p.performedAt), venue: p.venue,
+    ticketInfo: p.ticketInfo ?? '', ticketUrl: p.ticketUrl ?? '', program: p.program ?? '', description: p.description ?? '',
+  };
 }

@@ -16,11 +16,11 @@ export function buildAuthorizeUrl(state: string): string {
 
 /**
  * BE에 인가코드를 넘겨 토큰으로 교환한다. redirectUri는 authorize와 동일해야 한다.
- *
  */
-export function exchangeCode(code: string, redirectUri: string): Promise<BeResult> {
+export function exchangeCode(code: string, redirectUri: string, headers: Record<string, string> = {}): Promise<BeResult> {
   return beFetch('/api/auth/oauth/kakao', {
     method: 'POST',
+    headers,
     body: JSON.stringify({ code, redirectUri }),
   });
 }

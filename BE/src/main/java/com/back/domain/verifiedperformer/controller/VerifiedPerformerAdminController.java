@@ -2,16 +2,16 @@ package com.back.domain.verifiedperformer.controller;
 
 import com.back.domain.verifiedperformer.dto.response.ApplicationResponse;
 import com.back.domain.verifiedperformer.dto.request.DecisionReasonRequest;
-import com.back.domain.verifiedperformer.dto.request.DecisionRequest;
+import com.back.domain.verifiedperformer.dto.request.ApproveRequest;
 import com.back.domain.verifiedperformer.dto.request.GrantRequest;
 import com.back.domain.verifiedperformer.entity.VerificationStatus;
 import com.back.domain.verifiedperformer.service.VerificationReviewService;
 import com.back.domain.verifiedperformer.service.VerifiedPerformerService;
 import com.back.global.common.ApiResponse;
-import com.back.global.common.PageResponse;
+import com.back.global.common.CursorPage;
+import com.back.global.common.PageRequestPolicy;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,11 +22,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 어드민용 인증 연주자 심사 API. 경로 {@code /api/admin/**} 는 SecurityConfig 에서 ROLE_ADMIN 전용.
+ * 어드민용 인증 연주자 심사 API. 경로 {@code /api/v1/admin/**} 는 SecurityConfig 에서 ROLE_ADMIN 전용.
  * principal(어드민 memberId)은 처리자 기록(decidedBy)에 남는다.
  */
 @RestController
-@RequestMapping("/api/admin/verified-performers")
+@RequestMapping("/api/v1/admin/verified-performers")
 @RequiredArgsConstructor
 public class VerifiedPerformerAdminController {
 
@@ -34,16 +34,17 @@ public class VerifiedPerformerAdminController {
     private final VerificationReviewService verificationReviewService;
 
     @GetMapping("/applications")
-    public ApiResponse<PageResponse<ApplicationResponse>> applications(
-            @RequestParam(defaultValue = "PENDING") VerificationStatus status, Pageable pageable) {
-        return ApiResponse.success(PageResponse.from(verificationReviewService.getApplications(status, pageable)));
+    public ApiResponse<CursorPage<ApplicationResponse, Long>> applications(
+            @RequestParam(defaultValue = "PENDING") VerificationStatus status, @RequestParam(required = false) Long cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.success(
+                verificationReviewService.getApplications(status, cursor, PageRequestPolicy.size(size)));
     }
 
     @PostMapping("/applications/{id}/approve")
     public ApiResponse<ApplicationResponse> approve(@AuthenticationPrincipal Long adminId,
-            @PathVariable Long id, @RequestBody(required = false) DecisionRequest request) {
-        String reason = request == null ? null : request.reason();
-        return ApiResponse.success(verifiedPerformerService.approve(id, adminId, reason));
+            @PathVariable Long id, @Valid @RequestBody ApproveRequest request) {
+        return ApiResponse.success(verifiedPerformerService.approve(id, adminId, request));
     }
 
     @PostMapping("/applications/{id}/reject")

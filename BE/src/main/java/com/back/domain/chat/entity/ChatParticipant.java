@@ -12,9 +12,11 @@ import java.time.LocalDateTime;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 /** 방 참여자. 퇴장은 삭제가 아니라 leftAt 마킹(soft leave). (roomId, memberId) 유일. */
 @Entity
+@DynamicUpdate // 바뀐 열만 쓴다. 퇴장이 그 사이 다른 탭이 옮긴 읽음 위치를 옛 값으로 덮지 않게 한다
 @Table(name = "chat_participant",
         uniqueConstraints = @UniqueConstraint(columnNames = {"roomId", "memberId"}))
 @Getter
@@ -52,16 +54,6 @@ public class ChatParticipant extends BaseEntity {
 
     public void rejoin() {
         this.leftAt = null;
-    }
-
-    /** 더 큰 messageId 로만 전진(뒤로 되돌리지 않음). */
-    public void updateLastRead(Long messageId) {
-        if (messageId == null) {
-            return;
-        }
-        if (this.lastReadMessageId == null || messageId > this.lastReadMessageId) {
-            this.lastReadMessageId = messageId;
-        }
     }
 
     public boolean isActive() {

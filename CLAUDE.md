@@ -51,6 +51,14 @@ CONTEXT.md 규칙
 - docs/DOMAIN-MEMBER-STATUTE.md : 회원 도메인 규칙
 - docs/DOMAIN-VERIFIED-PERFORMER-CONSTITUTION.md : 인증 연주자 도메인 원칙
 - docs/DOMAIN-VERIFIED-PERFORMER-STATUTE.md : 인증 연주자 도메인 규칙
+- docs/DOMAIN-NOTIFICATION-CONSTITUTION.md : 알림 도메인 원칙
+- docs/DOMAIN-NOTIFICATION-STATUTE.md : 알림 도메인 규칙
+- docs/DOMAIN-REPORT-CONSTITUTION.md : 신고 도메인 원칙
+- docs/DOMAIN-REPORT-STATUTE.md : 신고 도메인 규칙
+- docs/DOMAIN-FOLLOW-CONSTITUTION.md : 팔로우 도메인 원칙
+- docs/DOMAIN-FOLLOW-STATUTE.md : 팔로우 도메인 규칙
+- docs/DOMAIN-BLOCK-CONSTITUTION.md : 차단 도메인 원칙
+- docs/DOMAIN-BLOCK-STATUTE.md : 차단 도메인 규칙
 
 ---
 

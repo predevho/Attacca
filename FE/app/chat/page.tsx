@@ -1,85 +1,94 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { getBff, postBff } from '@/lib/api';
-import { useInfiniteList } from '@/lib/feed/useInfiniteList';
-import { toRoomCursorPage, toCreateDirectRequest, toCreateGroupRequest } from '@/lib/chat/logic';
+import { useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { RequestsLink } from '@/components/chat/RequestsLink';
 import { RoomListItem } from '@/components/chat/RoomListItem';
-import { NewChatForm } from '@/components/chat/NewChatForm';
-import { NewGroupForm } from '@/components/chat/NewGroupForm';
 import { PageContainer } from '@/components/layout/PageContainer';
-import type { CursorPage } from '@/lib/feed/types';
-import type { GroupFormValues, NewChatFormValues, RoomDetail, RoomSummary, SpringPage } from '@/lib/chat/types';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ListSkeleton } from '@/components/ui/ListSkeleton';
+import { ListTail } from '@/components/ui/ListTail';
+import { LoadFailed } from '@/components/ui/LoadFailed';
+import { useRequireMe } from '@/lib/auth/useRequireMe';
+import { useRoomList } from '@/lib/chat/useRoomList';
+import type { Me } from '@/lib/feed/types';
+import { useNow } from '@/lib/useNow';
 
-function RoomList() {
-  const router = useRouter();
-  const fetchPage = useCallback(async (cursor: number | null): Promise<CursorPage<RoomSummary> | null> => {
-    const pageNum = cursor ?? 0;
-    const r = await getBff<SpringPage<RoomSummary>>(`/api/bff/chat/rooms?page=${pageNum}`);
-    return r.ok ? toRoomCursorPage(r.data as SpringPage<RoomSummary>) : null;
-  }, []);
-  const { items, isLoading, error, loaded, hasMore, sentinelRef } = useInfiniteList<RoomSummary>(fetchPage);
+function TitleRow({ children }: { children?: ReactNode }) {
+  return (
+    <div className="mb-2 flex min-h-11 items-center gap-3">
+      <h1 className="mr-auto text-2xl font-bold tracking-tight">채팅</h1>
+      {children}
+      <Link href="/chat/new" className="inline-flex min-h-11 items-center rounded-lg bg-ink px-4 text-sm font-semibold text-paper">새 대화</Link>
+    </div>
+  );
+}
+
+function Rooms({ me }: { me: Me }) {
+  const now = useNow();
+  const { items, isLoading, error, loaded, hasMore, sentinelRef, retry, refresh, hasNews, showNews } = useRoomList(me.id);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  async function refreshNow() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshFailed(!(await refresh(true)));
+    setRefreshing(false);
+  }
+
+  if (!loaded) {
+    return (
+      <>
+        <TitleRow />
+        {error
+          ? <LoadFailed message="대화 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." onRetry={retry} />
+          : <ListSkeleton />}
+      </>
+    );
+  }
   return (
     <>
-      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
-      <div className="flex flex-col gap-3">
-        {items.map((r) => <RoomListItem key={r.id} room={r} onOpen={() => router.push(`/chat/${r.id}`)} />)}
+      <TitleRow>
+        <button type="button" aria-disabled={refreshing} onClick={refreshNow} className="min-h-11 px-1 text-sm text-ink-muted">
+          {refreshing ? '새로고침 중…' : '새로고침'}
+        </button>
+      </TitleRow>
+      {refreshFailed && <p role="alert" className="mb-2 text-sm text-danger">새로고침하지 못했습니다. 잠시 후 다시 시도해 주세요.</p>}
+      {/* 단추가 사라지면 초점도 사라지므로 목록으로 옮긴다. */}
+      <div role="status" className="pointer-events-none sticky top-3 z-10 flex h-0 justify-center">
+        {hasNews && (
+          <button type="button" onClick={() => { listRef.current?.focus({ preventScroll: true }); showNews(); }}
+            className="pointer-events-auto h-11 rounded-full bg-brand px-4 text-sm font-semibold text-on-brand shadow-md">
+            새 대화 보기
+          </button>
+        )}
       </div>
-      {isLoading && <p className="py-4 text-center text-sm text-ink-faint">불러오는 중...</p>}
-      {hasMore && <div ref={sentinelRef} className="h-8" />}
-      {loaded && items.length === 0 && (
-        <p className="py-8 text-center text-sm text-ink-faint">대화가 없습니다. 새 대화를 시작해 보세요.</p>
-      )}
+      <RequestsLink account={me.id} />
+      {items.length === 0
+        ? <EmptyState title="아직 대화가 없습니다" description="함께 연주할 사람에게 먼저 말을 걸어 보세요." />
+        : (
+          <ul ref={listRef} tabIndex={-1} aria-label="대화 목록" className="outline-none">
+            {items.map((room) => <RoomListItem key={room.id} room={room} myId={me.id} now={now} />)}
+          </ul>
+        )}
+      <ListTail isLoading={isLoading} error={error} hasMore={hasMore} sentinelRef={sentinelRef} retry={retry} />
     </>
   );
 }
 
 export default function ChatListPage() {
-  const router = useRouter();
-  const [ready, setReady] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getBff('/api/bff/me/identity').then((r) => { if (r.ok) setReady(true); else router.push('/login'); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function startChat(v: NewChatFormValues) {
-    setSubmitting(true);
-    setError(null);
-    const r = await postBff<RoomDetail>('/api/bff/chat/rooms', toCreateDirectRequest(v));
-    setSubmitting(false);
-    if (r.ok && r.data) router.push(`/chat/${r.data.id}`);
-    else setError(r.message ?? '대화를 시작하지 못했습니다.');
-  }
-
-  async function createGroup(v: GroupFormValues) {
-    setSubmitting(true);
-    setError(null);
-    const r = await postBff<RoomDetail>('/api/bff/chat/rooms', toCreateGroupRequest(v));
-    setSubmitting(false);
-    if (r.ok && r.data) router.push(`/chat/${r.data.id}`);
-    else setError(r.message ?? '그룹을 만들지 못했습니다.');
-  }
-
-  if (!ready) return <PageContainer width="narrow" className="mt-16 text-sm text-ink-faint">불러오는 중...</PageContainer>;
+  const { me, failed: identityFailed } = useRequireMe();
 
   return (
-    <PageContainer width="narrow" aria-labelledby="chat-page-title" className="mt-6 pb-8 sm:mt-8 sm:px-6">
-      <header className="mb-5 flex items-start justify-between gap-4">
-        <h1 id="chat-page-title" className="text-2xl font-bold leading-tight">채팅</h1>
-      </header>
-      <section aria-label="새 채팅 시작" className="mb-7 grid gap-3 sm:grid-cols-2">
-        <NewChatForm submitting={submitting} onStart={startChat} />
-        <NewGroupForm submitting={submitting} onCreate={createGroup} />
-      </section>
-      {error && <p className="mb-3 text-sm text-danger">{error}</p>}
-      <section aria-labelledby="chat-room-list-title">
-        <h2 id="chat-room-list-title" className="mb-3 text-base font-semibold">대화 목록</h2>
-        <RoomList />
-      </section>
+    <PageContainer width="narrow" className="pb-8 pt-2 md:pt-6">
+      {me && !identityFailed ? <Rooms key={me.id} me={me} /> : (
+        <>
+          <TitleRow />
+          {identityFailed ? <LoadFailed /> : <ListSkeleton />}
+        </>
+      )}
     </PageContainer>
   );
 }

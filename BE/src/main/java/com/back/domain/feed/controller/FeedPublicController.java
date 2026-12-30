@@ -13,11 +13,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 게시글 공개 조회. 인증이 필요 없다({@code /api/public/**} permitAll). 목록만 연다 —
+ * 게시글 공개 조회. 인증이 필요 없다({@code /api/v1/public/**} permitAll). 목록만 연다 —
  * 단건 상세는 공개하지 않는다(홈에서 카드를 누르면 인증 경로의 상세로 가고, 거기서 로그인을 요구한다).
  */
 @RestController
-@RequestMapping("/api/public/feed/posts")
+@RequestMapping("/api/v1/public/feed/posts")
 @RequiredArgsConstructor
 public class FeedPublicController {
 

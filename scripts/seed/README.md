@@ -7,13 +7,12 @@ SQL로 밀어 넣으면 규칙을 어긴 데이터가 들어가도 모른 채 �
 여러 번 돌려도 안전하다. 이미 있는 것은 건너뛴다.
 
 **어드민 계정을 쓰지 않는다.** 시드를 돌리자고 권한이 큰 계정을 새로 만들지 않는다.
-그래서 어드민이 필요한 두 가지는 스크립트 밖에 있다.
+그래서 공지는 스크립트 밖에 있다.
 
 | | 어떻게 |
 |---|---|
-| 연주자 계정·프로필·사진 | 스크립트 (일반 USER로 가입) |
-| **인증 연주자 부여** | 어드민이 화면에서, 또는 아래 SQL |
-| 공연 4건 | 스크립트 (인증된 뒤) |
+| **연주자 계정** | 화면에서 직접 가입 (`data.json`의 아이디로) |
+| 프로필, 공연 4건과 포스터 | 스크립트 |
 | **공지 3건** | 어드민이 화면에서 (문안은 `data.json`) |
 
 ---
@@ -21,55 +20,20 @@ SQL로 밀어 넣으면 규칙을 어긴 데이터가 들어가도 모른 채 �
 ## 실행
 
 ```bash
-PERFORMER_PW=<연주자 계정에 쓸 비밀번호> \
-PERFORMER_CONSENTED=1 \
-node scripts/seed/seed.mjs
+PERFORMER_PW=<연주자 계정의 비밀번호> node scripts/seed/seed.mjs
 ```
 
-* `--base http://localhost:8080` 으로 대상 변경 (기본 `https://attacca.site`)
+* `--base http://localhost:8080` 으로 대상 변경 (기본 `https://api.attacca.site`)
 * `--dry` 로 쓰기 없이 확인만
+* 포스터 파일은 저장소에 없다. `resource/`에 없으면 공연만 올리고 알려 준다.
 
-### `PERFORMER_CONSENTED` 는 왜 있나
+### 계정은 왜 직접 만드나
 
-가입에는 약관·개인정보 동의가 필수다(DOMAIN-MEMBER-STATUTE §3.4). 스크립트가
-체크를 대신 넣으면 **본인이 하지 않은 동의가 기록으로 남는다.** 동의 기록의 존재
-이유가 "이 사람이 동의했다"고 말할 수 있게 하는 것인데, 그걸 스크립트가 지어내면
-기능 자체가 무의미해진다.
+가입에는 이메일로 받은 번호와 약관·개인정보 동의가 필요하다(DOMAIN-MEMBER-STATUTE §3.4).
+스크립트가 체크를 대신 넣으면 **본인이 하지 않은 동의가 기록으로 남는다.**
 
-그래서 **계정의 주인이 실제로 동의했을 때만** 이 값을 넘긴다.
-
-* 시드 계정이 운영자 소유의 데모 계정이면(현재 `공연 아카이브`) 운영자 본인의 동의다.
-* 특정 개인의 계정을 대신 만드는 것이라면 그 사람에게 확인받아야 한다.
-  확인을 못 받았다면 본인이 직접 가입하게 하는 편이 맞다.
-
----
-
-## 인증 연주자 부여
-
-스크립트는 확인만 하고 멈춘다. 둘 중 하나로 부여한 뒤 다시 돌리면 이어서 진행한다.
-
-**화면에서 (권장)** — 어드민으로 로그인해 인증 연주자 관리에서 직접 부여.
-어드민이 없으면 `ADMIN_LOGIN_IDS` 로 만든다(`docs/DOMAIN-MEMBER-STATUTE.md` §4.1).
-
-**SQL로** — 어드민 API가 만드는 것과 같은 행을 넣는다.
-`verification_application` 에 `APPROVED` 행이 있으면 인증된 것으로 본다.
-
-```bash
-ssh attacca
-cd ~/attacca && set -a && . ./.env.prod && set +a
-H=$(echo "$DB_URL" | sed -E 's#jdbc:mysql://([^:/]+).*#\1#')
-D=$(echo "$DB_URL" | sed -E 's#.*/([^?]+).*#\1#')
-docker run --rm -e MYSQL_PWD="$DB_PASSWORD" mysql:8.4 \
-  mysql -h "$H" -u "$DB_USERNAME" "$D" -e "
-    INSERT INTO verification_application
-      (created_at, updated_at, member_id, statement, status, decision_reason, decided_by, decided_at)
-    SELECT NOW(6), NOW(6), m.id, NULL, 'APPROVED', '<부여 사유>', a.id, NOW(6)
-    FROM member m, member a
-    WHERE m.login_id='<연주자 loginId>' AND a.login_id='<어드민 loginId>';"
-```
-
-`decided_by` 에 어드민의 회원 id를 넣는 것은 "누가 승인했는가"가 이 열의 의미이기
-때문이다. 어드민이 실제로 결정한 것이 아니라면 넣지 말고 화면에서 직접 할 것.
+공연은 회원 누구나 올릴 수 있으므로 인증 연주자가 아니어도 된다. 인증 표시가 필요하면
+어드민이 화면의 인증 연주자 관리에서 부여한다.
 
 ---
 
@@ -104,9 +68,8 @@ docker run --rm -e MYSQL_PWD="$DB_PASSWORD" mysql:8.4 \
 시드로 만든 연주자 계정을 **당사자가 직접 쓰겠다고 하면**, 계정을 그대로 넘기지 말고
 본인이 새로 가입한 뒤 공연을 옮긴다.
 
-**계정을 그대로 넘기면 안 되는 이유**: 지금 이 서비스에는 **비밀번호 변경 API도
-이메일 변경 API도 없다**(회원이 스스로 바꿀 수 있는 것은 프로필과 탈퇴뿐).
-넘겨받은 사람이 비밀번호를 바꿀 수 없고, 이메일도 시드가 넣은 가짜 주소로 남는다.
+**계정을 그대로 넘기면 안 되는 이유**: 비밀번호는 바꿀 수 있지만 **이메일을 바꾸는 기능이 없다.**
+비밀번호 재설정과 알림 메일이 계속 처음 가입한 사람에게 간다.
 
 **이관 절차**
 

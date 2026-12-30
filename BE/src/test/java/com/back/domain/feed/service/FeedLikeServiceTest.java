@@ -43,7 +43,7 @@ class FeedLikeServiceTest {
         service.likePost(2L, postId);
         service.likePost(2L, postId); // 두 번째는 no-op
 
-        assertThat(postLikeRepository.countByPostId(postId)).isEqualTo(1);
+        assertThat(postLikeRepository.count()).isEqualTo(1);
     }
 
     @Test
@@ -53,7 +53,7 @@ class FeedLikeServiceTest {
         service.unlikePost(2L, postId);
         service.unlikePost(2L, postId); // 없어도 no-op
 
-        assertThat(postLikeRepository.countByPostId(postId)).isZero();
+        assertThat(postLikeRepository.count()).isZero();
     }
 
     @Test
@@ -69,7 +69,7 @@ class FeedLikeServiceTest {
         service.likeComment(2L, commentId);
         service.likeComment(2L, commentId);
 
-        assertThat(commentLikeRepository.countByCommentId(commentId)).isEqualTo(1);
+        assertThat(commentLikeRepository.count()).isEqualTo(1);
     }
 
     @Test

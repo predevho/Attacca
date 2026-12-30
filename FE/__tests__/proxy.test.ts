@@ -28,10 +28,10 @@ beforeEach(() => vi.clearAllMocks());
 const PROTECTED_ROUTES = [
   '/profile',
   '/feed',
-  '/recruitments',
   '/verified-performer',
   '/admin',
   '/chat',
+  '/notifications',
 ];
 
 /**
@@ -42,6 +42,8 @@ const PROTECTED_ROUTES = [
  * 등록·수정만 남긴다.
  */
 const PROTECTED_PERFORMANCE_ROUTES = ['/performances/new', '/performances/:id/edit'];
+/** 구인도 목록과 상세는 공개이고, 등록·수정과 내 지원만 막는다. */
+const PROTECTED_RECRUITMENT_ROUTES = ['/recruitments/new', '/recruitments/:id/edit', '/recruitments/applications/:path*'];
 
 describe('proxy matcher', () => {
   it('보호 대상 화면을 하나도 빠뜨리지 않는다', () => {
@@ -58,13 +60,18 @@ describe('proxy matcher', () => {
     expect(config.matcher).not.toContain('/performances/:path*');
   });
 
+  it('구인은 등록·수정과 내 지원만 막고 목록·상세는 열어 둔다', () => {
+    for (const route of PROTECTED_RECRUITMENT_ROUTES) expect(config.matcher).toContain(route);
+    expect(config.matcher).not.toContain('/recruitments/:path*');
+  });
+
   it('제거된 /dashboard는 포함하지 않는다', () => {
     expect(config.matcher.some((m) => m.startsWith('/dashboard'))).toBe(false);
   });
 
   it('보호 대상 외의 경로를 실수로 넣지 않는다', () => {
     expect(config.matcher).toHaveLength(
-      PROTECTED_ROUTES.length + PROTECTED_PERFORMANCE_ROUTES.length);
+      PROTECTED_ROUTES.length + PROTECTED_PERFORMANCE_ROUTES.length + PROTECTED_RECRUITMENT_ROUTES.length);
   });
 
   it('공개 랜딩인 홈은 보호하지 않는다', () => {
@@ -82,9 +89,9 @@ describe('로그인 후 원래 경로로 되돌리기', () => {
   });
 
   it('쿼리스트링까지 함께 보존한다', () => {
-    proxy(request('/recruitments', '?scope=OPEN'));
+    proxy(request('/recruitments/new', '?from=home'));
 
-    expect(redirect.mock.calls[0][0].searchParams.get('next')).toBe('/recruitments?scope=OPEN');
+    expect(redirect.mock.calls[0][0].searchParams.get('next')).toBe('/recruitments/new?from=home');
   });
 
   it('쿠키가 있으면 그대로 통과시킨다', () => {

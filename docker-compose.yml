@@ -1,17 +1,15 @@
 services:
-  mysql:
-    image: mysql:8.4
-    container_name: attacca-mysql
+  postgres:
+    image: postgres:17-alpine
+    container_name: attacca-postgres
     ports:
-      - "3306:3306"
+      - "5432:5432"
     environment:
-      MYSQL_DATABASE: attacca
-      MYSQL_USER: attacca
-      MYSQL_PASSWORD: attacca-local
-      MYSQL_ROOT_PASSWORD: root-local
+      POSTGRES_DB: attacca
+      POSTGRES_USER: attacca
+      POSTGRES_PASSWORD: attacca-local
     volumes:
-      - mysql-data:/var/lib/mysql
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      - postgres-data:/var/lib/postgresql/data
 
   redis:
     image: redis:7-alpine
@@ -21,5 +19,34 @@ services:
     # 로컬은 영속이 필요 없다. refresh 화이트리스트는 날아가면 재로그인하면 그만이다.
     command: --save "" --appendonly no
 
+  # 로컬에서 보낸 메일을 받아 보여 준다. 밖으로는 보내지 않는다. http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.27
+    container_name: attacca-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  # 로컬의 S3. 브라우저가 파일을 직접 올린다. files/ 아래만 누구나 열 수 있다(BE/local/s3.json).
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    container_name: attacca-s3
+    ports:
+      - "8333:8333"
+    command: mini -dir=/data -bucket=attacca -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - ./BE/local/s3.json:/etc/seaweedfs/s3.json:ro
+      - s3-data:/data
+
+  # 서버들이 채팅을 서로 전달한다. 로컬은 기본 계정 guest를 쓴다.
+  rabbitmq:
+    image: rabbitmq:4.4-alpine
+    container_name: attacca-rabbitmq
+    ports:
+      - "61613:61613"
+    volumes:
+      - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+
 volumes:
-  mysql-data:
+  postgres-data:
+  s3-data:

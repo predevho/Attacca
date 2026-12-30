@@ -1,96 +1,86 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 
-const push = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
-
+let search = '';
+const router = { push: vi.fn(), back: vi.fn() };
+vi.mock('next/navigation', () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams(search) }));
 const getBff = vi.fn();
-vi.mock('@/lib/api', () => ({ getBff: (...a: unknown[]) => getBff(...a) }));
+vi.mock('@/lib/api', () => ({ getBff: (p: string) => getBff(p) }));
 
-import PerformancesPage from '@/app/performances/page';
+import PerformancesPage, { dynamic } from '@/app/performances/page';
 
-function page(items: unknown[], last = true, pageNumber = 0) {
-  return { ok: true, data: { content: items, page: pageNumber, totalPages: 1, last }, message: null };
-}
-function perf(id: number, title: string) {
-  return { id, organizer: { id: 5, nickname: '주최', verified: true }, title, description: null,
-    performedAt: '2026-09-01T19:30:00', venue: '홀', program: null, ticketInfo: null, ticketUrl: null,
-    posterImageUrl: null, createdAt: 'x', updatedAt: 'x' };
-}
+const io = () => (globalThis as unknown as { __io: { trigger: () => void; reset: () => void } }).__io;
+const perf = (id: number, performedAt: string) => ({ id, organizer: { nickname: '주최', verified: true }, title: `공연${id}`, description: null,
+  performedAt, venue: '홀', program: null, ticketInfo: null, ticketUrl: null, posterImageUrl: null, cancellation: null, previousSchedules: [], createdAt: 'x' });
+const page = (items: unknown[], nextCursor: string | null = null) => ({ ok: true, status: 200, data: { items, nextCursor } });
+let identity: unknown;
+let list: (path: string) => unknown;
+const listCalls = () => getBff.mock.calls.map(([p]) => String(p)).filter((p) => !p.includes('identity'));
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  getBff.mockImplementation(async (path: string) => {
-    if (path.startsWith('/api/bff/me/identity')) return { ok: true, data: { id: 5, nickname: '나', role: 'USER', verified: true }, message: null };
-    if (path.startsWith('/api/bff/public/performances')) return page([perf(1, '공연A'), perf(2, '공연B')]);
-    return { ok: false, message: 'x' };
-  });
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T15:00:00+09:00') });
+  getBff.mockReset(); io().reset(); search = '';
+  identity = { ok: true, data: { id: 5, nickname: '나', role: 'USER', verified: false } };
+  list = () => page([perf(1, '2026-12-30T19:30:00'), perf(2, '2027-01-04T19:30:00')]);
+  getBff.mockImplementation(async (p: string) => (p.includes('identity') ? identity : list(p)));
 });
+afterEach(() => { vi.useRealTimers(); });
 
-describe('PerformancesPage', () => {
-  it('공연 목록을 보여준다', async () => {
+describe('공연 목록', () => {
+  it('공개 경로로 읽어 달마다 묶어 보여준다', async () => {
     render(<PerformancesPage />);
-    expect(await screen.findByText('공연A')).toBeInTheDocument();
-    expect(screen.getByText('공연B')).toBeInTheDocument();
+    const december = await screen.findByRole('region', { name: '12월' });
+    expect(within(december).getByRole('link', { name: '공연1' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: '2027년 1월' })).getByRole('link', { name: '공연2' })).toBeInTheDocument();
+    expect(listCalls()).toEqual(['/api/bff/public/performances?scope=UPCOMING']);
   });
 
-  it('인증 연주자면 공연 등록 버튼을 보여준다', async () => {
+  it('비회원에게도 보이고, 올리기는 로그인한 회원에게만 보인다', async () => {
+    const { unmount } = render(<PerformancesPage />);
+    expect(await screen.findByRole('link', { name: '공연 올리기' })).toHaveAttribute('href', '/performances/new');
+    unmount();
+    identity = { ok: false, status: 401 };
     render(<PerformancesPage />);
-    expect(await screen.findByRole('button', { name: '공연 등록' })).toBeInTheDocument();
+    await screen.findByText('공연1');
+    expect(screen.queryByRole('link', { name: '공연 올리기' })).not.toBeInTheDocument();
+    expect(router.push).not.toHaveBeenCalled();
   });
 
-  it('비자격이면 공연 등록 버튼이 없다', async () => {
-    getBff.mockImplementation(async (path: string) => {
-      if (path.startsWith('/api/bff/me/identity')) return { ok: true, data: { id: 5, nickname: '나', role: 'USER', verified: false }, message: null };
-      if (path.startsWith('/api/bff/public/performances')) return page([perf(1, '공연A')]);
-      return { ok: false, message: 'x' };
-    });
+  it('시기는 주소에 담고, 모르는 값이면 다가오는 공연을 보여준다', async () => {
+    search = 'scope=past';
+    const { unmount } = render(<PerformancesPage />);
+    await screen.findByText('공연1');
+    expect(listCalls()).toEqual(['/api/bff/public/performances?scope=PAST']);
+    const tabs = within(screen.getByRole('navigation', { name: '공연 시기' }));
+    expect(tabs.getByRole('link', { name: '지난' })).toHaveAttribute('aria-current', 'page');
+    expect(tabs.getByRole('link', { name: '다가오는' })).toHaveAttribute('href', '/performances');
+    unmount();
+    search = 'scope=constructor';
     render(<PerformancesPage />);
-    await screen.findByText('공연A');
-    expect(screen.queryByRole('button', { name: '공연 등록' })).not.toBeInTheDocument();
+    await screen.findByText('공연1');
+    expect(listCalls().at(-1)).toContain('scope=UPCOMING');
   });
 
-  it('카드를 클릭하면 상세로 이동', async () => {
+  it('비었을 때와 실패했을 때를 다르게 안내한다', async () => {
+    list = () => ({ ok: false, status: 503 });
     render(<PerformancesPage />);
-    fireEvent.click(await screen.findByText('공연A'));
-    expect(push).toHaveBeenCalledWith('/performances/1');
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(screen.queryByText('예정된 공연이 없습니다')).not.toBeInTheDocument();
+    list = () => page([]);
+    fireEvent.click(retry);
+    expect(await screen.findByText('예정된 공연이 없습니다')).toBeInTheDocument();
   });
 
-  it('공개 경로로 읽는다 — 로그인하지 않아도 목록이 보여야 한다', async () => {
-    // 예전에는 인증 경로로 읽고, 신원 조회가 실패하면 로그인으로 튕겼다.
-    // 공개 API가 있는데도 링크를 받은 사람이 공연을 하나도 볼 수 없었다(2026-09-09).
+  it('다음 쪽은 받은 커서로 한 번만 읽는다', async () => {
+    list = (p) => (p.includes('cursor') ? page([perf(2, '2027-01-04T19:30:00')]) : page([perf(1, '2026-12-30T19:30:00')], 'a+b'));
     render(<PerformancesPage />);
-    await screen.findByText('공연A');
-
-    const called = getBff.mock.calls.map((c) => String(c[0]));
-    expect(called.some((u) => u.startsWith('/api/bff/public/performances'))).toBe(true);
-    expect(called.some((u) => /^\/api\/bff\/performances/.test(u))).toBe(false);
+    await screen.findByText('공연1');
+    await act(async () => { io().trigger(); });
+    await screen.findByText('공연2');
+    expect(listCalls()).toEqual(['/api/bff/public/performances?scope=UPCOMING', '/api/bff/public/performances?scope=UPCOMING&cursor=a%2Bb']);
   });
 
-  it('scope 탭을 바꾸면 해당 scope로 다시 조회', async () => {
-    render(<PerformancesPage />);
-    await screen.findByText('공연A');
-    fireEvent.click(screen.getByRole('tab', { name: '지난' }));
-    await waitFor(() => {
-      const called = getBff.mock.calls.map((c) => String(c[0]));
-      expect(called.some((u) => u.includes('scope=PAST'))).toBe(true);
-    });
-  });
-
-  it('범위 선택은 접근 가능한 탭으로 동작하고 화살표 키로 이동한다', async () => {
-    render(<PerformancesPage />);
-    const tablist = screen.getByRole('tablist', { name: '공연 범위' });
-    const upcoming = within(tablist).getByRole('tab', { name: '다가오는' });
-    const past = within(tablist).getByRole('tab', { name: '지난' });
-
-    expect(upcoming).toHaveAttribute('aria-selected', 'true');
-    expect(upcoming).toHaveAttribute('tabindex', '0');
-    expect(past).toHaveAttribute('aria-selected', 'false');
-    expect(past).toHaveAttribute('tabindex', '-1');
-
-    fireEvent.keyDown(upcoming, { key: 'ArrowRight' });
-    expect(past).toHaveFocus();
-    expect(past).toHaveAttribute('aria-selected', 'true');
-    await waitFor(() => expect(getBff).toHaveBeenCalledWith('/api/bff/public/performances?scope=PAST&page=0'));
+  it('정적 화면으로 만들지 않는다', () => {
+    expect(dynamic).toBe('force-dynamic');
   });
 });

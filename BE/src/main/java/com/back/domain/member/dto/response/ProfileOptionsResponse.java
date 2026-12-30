@@ -8,11 +8,15 @@ import java.util.List;
 public record ProfileOptionsResponse(List<OptionItem> instruments) {
 
     public record OptionItem(String code, String label) {
+
+        public static OptionItem of(Instrument instrument) {
+            return new OptionItem(instrument.name(), instrument.getLabel());
+        }
     }
 
     public static ProfileOptionsResponse create() {
         List<OptionItem> instruments = Arrays.stream(Instrument.values())
-                .map(i -> new OptionItem(i.name(), i.getLabel()))
+                .map(OptionItem::of)
                 .toList();
         return new ProfileOptionsResponse(instruments);
     }

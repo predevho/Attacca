@@ -1,13 +1,15 @@
 package com.back.domain.recruitment.controller;
 
+import com.back.domain.recruitment.dto.request.CancelApplicationRequest;
 import com.back.domain.recruitment.dto.request.ApplyRecruitmentRequest;
 import com.back.domain.recruitment.dto.response.RecruitmentApplicationResponse;
 import com.back.domain.recruitment.service.RecruitmentApplicationService;
 import com.back.global.common.ApiResponse;
+import com.back.global.common.TimeCursor;
+import com.back.global.common.CursorPage;
 import com.back.global.common.PageRequestPolicy;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 지원=인증 회원(본인 공고 제외), 지원자 목록·수락·거절=공고 작성자, 철회=지원자 본인.
  */
 @RestController
-@RequestMapping("/api/recruitments")
+@RequestMapping("/api/v1/recruitments")
 @RequiredArgsConstructor
 public class RecruitmentApplicationController {
 
@@ -36,21 +38,28 @@ public class RecruitmentApplicationController {
     }
 
     @GetMapping("/{id}/applications")
-    public ApiResponse<Page<RecruitmentApplicationResponse>> listForPosting(
+    public ApiResponse<CursorPage<RecruitmentApplicationResponse, TimeCursor>> listForPosting(
             @AuthenticationPrincipal Long memberId, @PathVariable Long id,
-            @RequestParam(required = false, defaultValue = "0") int page,
-            @RequestParam(required = false, defaultValue = "20") int size) {
+            @RequestParam(required = false) TimeCursor cursor,
+            @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.success(applicationService.getApplicationsForPosting(memberId, id,
-                PageRequestPolicy.of(page, size)));
+                cursor, PageRequestPolicy.size(size)));
+    }
+
+    /** 이 공고에 내가 낸 가장 최근 지원. 없으면 data가 null이다. */
+    @GetMapping("/{id}/applications/me")
+    public ApiResponse<RecruitmentApplicationResponse> getMine(
+            @AuthenticationPrincipal Long memberId, @PathVariable Long id) {
+        return ApiResponse.success(applicationService.getMyApplicationForPosting(memberId, id));
     }
 
     @GetMapping("/applications/me")
-    public ApiResponse<Page<RecruitmentApplicationResponse>> listMine(
+    public ApiResponse<CursorPage<RecruitmentApplicationResponse, TimeCursor>> listMine(
             @AuthenticationPrincipal Long memberId,
-            @RequestParam(required = false, defaultValue = "0") int page,
-            @RequestParam(required = false, defaultValue = "20") int size) {
-        return ApiResponse.success(applicationService.getMyApplications(memberId,
-                PageRequestPolicy.of(page, size)));
+            @RequestParam(required = false) TimeCursor cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.success(applicationService.getMyApplications(memberId, cursor,
+                PageRequestPolicy.size(size)));
     }
 
     @PostMapping("/applications/{applicationId}/accept")
@@ -71,4 +80,11 @@ public class RecruitmentApplicationController {
         return ApiResponse.success(applicationService.withdraw(memberId, applicationId));
     }
 
+    /** 수락된 지원의 취소. 지원자와 작성자 모두 할 수 있고 사유는 상대에게 보인다. */
+    @PostMapping("/applications/{applicationId}/cancel")
+    public ApiResponse<RecruitmentApplicationResponse> cancel(
+            @AuthenticationPrincipal Long memberId, @PathVariable Long applicationId,
+            @Valid @RequestBody CancelApplicationRequest request) {
+        return ApiResponse.success(applicationService.cancel(memberId, applicationId, request.reason()));
+    }
 }

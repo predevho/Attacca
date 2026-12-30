@@ -7,125 +7,109 @@ import com.back.domain.performance.dto.request.PerformanceRequest;
 import com.back.domain.performance.dto.response.PerformanceResponse;
 import com.back.domain.performance.dto.PerformanceScope;
 import com.back.domain.performance.dto.response.PublicPerformanceResponse;
-import com.back.domain.performance.dto.PublicPerformanceScope;
 import com.back.domain.performance.entity.Performance;
 import com.back.domain.performance.repository.PerformanceRepository;
-import com.back.domain.verifiedperformer.service.VerifiedPerformerService;
-import com.back.global.common.PageResponse;
+import com.back.global.common.CursorPage;
+import com.back.global.common.TimeCursor;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
 import com.back.global.storage.FileService;
-import com.back.global.storage.StoredFile;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 연주회 등록/조회/목록/수정/삭제. 등록 자격은 인증 연주자 또는 어드민.
+ * 연주회 등록/조회/목록/수정/취소/삭제. 등록은 로그인한 회원 누구나 한다.
  * 주최자 표시정보는 MEMBER 협력(배치)으로 파생한다.
  */
 @Service
 @RequiredArgsConstructor
 public class PerformanceService {
 
-    private static final String POSTER_DIRECTORY = "performance";
-
     private final PerformanceRepository performanceRepository;
     private final MemberQueryService memberQueryService;
-    private final VerifiedPerformerService verifiedPerformerService;
     private final FileService fileService;
 
     @Transactional
-    public PerformanceResponse register(Long organizerId, boolean isAdmin, PerformanceRequest request) {
-        if (!isAdmin && !verifiedPerformerService.isVerified(organizerId)) {
-            throw new BusinessException(ErrorCode.NOT_VERIFIED_PERFORMER);
-        }
+    public PerformanceResponse register(Long organizerId, PerformanceRequest request) {
         Performance saved = performanceRepository.save(Performance.create(organizerId,
                 request.title(), request.description(), request.performedAt(), request.venue(),
                 request.program(), request.ticketInfo(), request.ticketUrl()));
         return toResponse(saved);
     }
 
-    @Transactional(readOnly = true)
-    public PerformanceResponse getPerformance(Long id) {
-        return toResponse(findActive(id));
-    }
-
-    @Transactional(readOnly = true)
-    public Page<PerformanceResponse> getPerformances(PerformanceScope scope, Pageable pageable) {
-        LocalDateTime now = LocalDateTime.now();
-        Page<Performance> page = switch (scope) {
-            case UPCOMING -> performanceRepository
-                    .findByDeletedAtIsNullAndPerformedAtGreaterThanEqualOrderByPerformedAtAsc(now, pageable);
-            case PAST -> performanceRepository
-                    .findByDeletedAtIsNullAndPerformedAtLessThanOrderByPerformedAtDesc(now, pageable);
-            case ALL -> performanceRepository.findByDeletedAtIsNullOrderByPerformedAtDesc(pageable);
-        };
-        Set<Long> organizerIds = page.getContent().stream()
-                .map(Performance::getOrganizerId).collect(Collectors.toSet());
-        Map<Long, MemberDisplay> organizers = memberQueryService.findDisplaysByIds(organizerIds);
-        return page.map(p -> toResponse(p, organizers.get(p.getOrganizerId())));
+    /** 숨긴 공연은 주최자와 관리자만 본다. 본문과 이전 일정을 따로 읽으므로 같은 시점으로 읽는다. 그 사이 일정이 바뀌면 앞뒤가 맞지 않는 이력이 나간다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PerformanceResponse getPerformance(Long viewerId, boolean viewerIsAdmin, Long id) {
+        Performance performance = findActive(id);
+        if (performance.isHidden() && !viewerIsAdmin && !performance.getOrganizerId().equals(viewerId)) {
+            throw new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND);
+        }
+        return toResponse(performance);
     }
 
     // --- 공개 조회 (비인증). 인증 응답과 DTO를 분리한다 — DOMAIN-NOTICE-STATUTE §6 ---
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PublicPerformanceResponse getPublicPerformance(Long id) {
         Performance performance = findActive(id);
-        MemberDisplay organizer = memberQueryService
-                .findDisplaysByIds(Set.of(performance.getOrganizerId()))
-                .get(performance.getOrganizerId());
-        return toPublicResponse(performance, organizer);
+        if (performance.isHidden()) {
+            throw new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND);
+        }
+        return toPublicResponses(List.of(performance)).getFirst();
     }
 
-    @Transactional(readOnly = true)
-    public PageResponse<PublicPerformanceResponse> getPublicPerformances(
-            PublicPerformanceScope scope, LocalDateTime from, LocalDateTime to, Pageable pageable) {
-        LocalDateTime now = LocalDateTime.now();
-        Page<Performance> page = switch (scope) {
-            case UPCOMING -> performanceRepository
-                    .findByDeletedAtIsNullAndPerformedAtGreaterThanEqualOrderByPerformedAtAsc(now, pageable);
-            case PAST -> performanceRepository
-                    .findByDeletedAtIsNullAndPerformedAtLessThanOrderByPerformedAtDesc(now, pageable);
-            case ALL -> performanceRepository.findByDeletedAtIsNullOrderByPerformedAtDesc(pageable);
-            case SCHEDULED -> {
-                if (from == null || to == null) {
-                    throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE,
-                            "달력 조회에는 from과 to가 모두 필요합니다.");
-                }
-                yield performanceRepository
-                        .findByDeletedAtIsNullAndPerformedAtGreaterThanEqualAndPerformedAtLessThanOrderByPerformedAtAsc(
-                                from, to, pageable);
-            }
+    /**
+     * 목록은 회원과 비회원이 함께 쓴다. 첫 요청은 지금(달력은 {@code from})부터 읽고, 다음부터는 커서만 따른다.
+     * 그래서 이어 읽는 사이 공연이 시작하거나 취소돼도 다른 공연이 빠지거나 겹치지 않는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public CursorPage<PublicPerformanceResponse, TimeCursor> getPublicPerformances(PerformanceScope scope,
+            LocalDateTime from, LocalDateTime to, TimeCursor cursor, int size) {
+        if (scope == PerformanceScope.SCHEDULED && (from == null || to == null)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE, "달력 조회에는 from과 to가 모두 필요합니다.");
+        }
+        LocalDateTime firstAt = scope == PerformanceScope.SCHEDULED ? from : LocalDateTime.now();
+        TimeCursor start = cursor == null ? new TimeCursor(firstAt, 0L) : cursor;
+        if (scope == PerformanceScope.SCHEDULED && start.at().isBefore(from)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE, "다른 기간의 커서입니다.");
+        }
+        Limit limit = Limit.of(size + 1);
+        List<Performance> rows = switch (scope) {
+            case UPCOMING -> performanceRepository.findAfter(start, TimeCursor.LATEST.at(), limit);
+            case SCHEDULED -> performanceRepository.findAfter(start, to, limit);
+            case PAST -> performanceRepository.findBefore(start, limit);
         };
-        Set<Long> organizerIds = page.getContent().stream()
-                .map(Performance::getOrganizerId).collect(Collectors.toSet());
-        Map<Long, MemberDisplay> organizers = memberQueryService.findDisplaysByIds(organizerIds);
-        return PageResponse.from(
-                page.map(p -> toPublicResponse(p, organizers.get(p.getOrganizerId()))));
+        return CursorPage.of(rows, size, p -> new TimeCursor(p.getPerformedAt(), p.getId()),
+                this::toPublicResponses);
     }
 
     @Transactional
     public PerformanceResponse editPerformance(Long editorId, Long id, PerformanceRequest request) {
-        Performance performance = findActive(id);
-        if (!performance.getOrganizerId().equals(editorId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
+        Performance performance = lockEditable(editorId, id);
         performance.edit(request.title(), request.description(), request.performedAt(),
                 request.venue(), request.program(), request.ticketInfo(), request.ticketUrl());
         return toResponse(performance);
     }
 
+    /** 취소는 되돌릴 수 없다. 취소한 뒤에는 내용도 바꿀 수 없다. */
+    @Transactional
+    public PerformanceResponse cancelPerformance(Long organizerId, Long id, String reason) {
+        Performance performance = lockEditable(organizerId, id);
+        performance.cancel(reason.strip());
+        return toResponse(performance);
+    }
+
     @Transactional
     public void deletePerformance(Long requesterId, boolean requesterIsAdmin, Long id) {
-        Performance performance = findActive(id);
+        Performance performance = lockActive(id);
         if (!performance.getOrganizerId().equals(requesterId) && !requesterIsAdmin) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
@@ -133,28 +117,10 @@ public class PerformanceService {
     }
 
     @Transactional
-    public PerformanceResponse updatePoster(Long organizerId, Long id, MultipartFile file) {
-        validateImage(file);
-        Performance performance = findActive(id);
-        if (!performance.getOrganizerId().equals(organizerId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
-        String oldKey = performance.getPosterImageKey();
-        StoredFile stored = fileService.upload(file, POSTER_DIRECTORY, organizerId);
-        performance.changePoster(stored.storageKey());
-        // 새 이미지 저장이 확정된 뒤에만 옛 파일을 제거한다 — 실패해도 이미지 유실 없음(프로필 이미지 패턴).
-        if (oldKey != null) {
-            fileService.delete(oldKey);
-        }
+    public PerformanceResponse updatePoster(Long organizerId, Long id, Long uploadId) {
+        Performance performance = lockEditable(organizerId, id);
+        performance.changePoster(fileService.replaceImage(uploadId, organizerId, performance.getPosterImageKey()));
         return toResponse(performance);
-    }
-
-    /** 이미지 타입만 허용. 크기 상한은 전역 multipart 설정이 담당. */
-    private void validateImage(MultipartFile file) {
-        if (file == null || file.getContentType() == null
-                || !file.getContentType().startsWith("image/")) {
-            throw new BusinessException(ErrorCode.INVALID_FILE, "이미지 파일만 업로드할 수 있습니다.");
-        }
     }
 
     private Performance findActive(Long id) {
@@ -162,23 +128,36 @@ public class PerformanceService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND));
     }
 
+    private Performance lockActive(Long id) {
+        return performanceRepository.findActiveByIdForUpdate(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND));
+    }
+
+    /** 주최자가 바꿀 수 있는 공연을 잠근다. */
+    private Performance lockEditable(Long editorId, Long id) {
+        Performance performance = lockActive(id);
+        if (!performance.getOrganizerId().equals(editorId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (performance.isCanceled()) {
+            throw new BusinessException(ErrorCode.PERFORMANCE_CANCELED);
+        }
+        return performance;
+    }
+
     private PerformanceResponse toResponse(Performance performance) {
         MemberDisplay organizer = memberQueryService
                 .findDisplaysByIds(Set.of(performance.getOrganizerId()))
                 .get(performance.getOrganizerId());
-        return toResponse(performance, organizer);
+        return PerformanceResponse.of(performance, organizer, posterUrl(performance));
     }
 
-    private PerformanceResponse toResponse(Performance p, MemberDisplay organizer) {
-        return new PerformanceResponse(p.getId(), organizer, p.getTitle(), p.getDescription(),
-                p.getPerformedAt(), p.getVenue(), p.getProgram(), p.getTicketInfo(),
-                p.getTicketUrl(), posterUrl(p), p.getCreatedAt(), p.getUpdatedAt());
-    }
-
-    private PublicPerformanceResponse toPublicResponse(Performance p, MemberDisplay organizer) {
-        return new PublicPerformanceResponse(p.getId(), PublicMemberDisplay.from(organizer),
-                p.getTitle(), p.getDescription(), p.getPerformedAt(), p.getVenue(), p.getProgram(),
-                p.getTicketInfo(), p.getTicketUrl(), posterUrl(p), p.getCreatedAt());
+    private List<PublicPerformanceResponse> toPublicResponses(List<Performance> performances) {
+        Map<Long, PublicMemberDisplay> organizers = memberQueryService.findPublicDisplaysByIds(
+                performances.stream().map(Performance::getOrganizerId).collect(Collectors.toSet()));
+        return performances.stream()
+                .map(p -> PublicPerformanceResponse.of(p, organizers.get(p.getOrganizerId()), posterUrl(p)))
+                .toList();
     }
 
     private String posterUrl(Performance p) {

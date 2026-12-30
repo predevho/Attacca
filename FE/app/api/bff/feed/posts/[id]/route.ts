@@ -3,16 +3,16 @@ import type { IdParams } from '@/lib/server/routeParams';
 
 export async function GET(_request: Request, { params }: IdParams) {
   const { id } = await params;
-  return proxyAuthed(`/api/feed/posts/${id}`);
+  return proxyAuthed(`/api/v1/feed/posts/${id}`);
 }
 
 export async function PUT(request: Request, { params }: IdParams) {
   const { id } = await params;
   const body = await request.text();
-  return proxyAuthed(`/api/feed/posts/${id}`, { method: 'PUT', body });
+  return proxyAuthed(`/api/v1/feed/posts/${id}`, { method: 'PUT', body });
 }
 
 export async function DELETE(_request: Request, { params }: IdParams) {
   const { id } = await params;
-  return proxyAuthed(`/api/feed/posts/${id}`, { method: 'DELETE' });
+  return proxyAuthed(`/api/v1/feed/posts/${id}`, { method: 'DELETE' });
 }

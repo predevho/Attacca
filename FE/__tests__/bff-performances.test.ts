@@ -8,7 +8,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
@@ -18,16 +18,12 @@ function beJson(body: unknown, status = 200) {
 }
 
 describe('BFF 공연 라우트', () => {
-  it('GET 목록은 scope/page 쿼리를 BE로 전달', async () => {
-    const f = vi.fn(async (_url?: RequestInfo | URL, _init?: RequestInit) => beJson({ success: true, data: { content: [], number: 0, totalPages: 0, last: true }, error: null }));
-    vi.stubGlobal('fetch', f);
-    const { GET } = await import('@/app/api/bff/performances/route');
-    const res = await GET(new Request('http://x/api/bff/performances?scope=PAST&page=2&size=20'));
-    expect(res.status).toBe(200);
-    const url = String(f.mock.calls[0][0]);
-    expect(url).toContain('/api/performances');
-    expect(url).toContain('scope=PAST');
-    expect(url).toContain('page=2');
+  it('취소는 사유를 BE의 취소 경로로 전달', async () => {
+    const f = okFetch(); vi.stubGlobal('fetch', f);
+    const { POST } = await import('@/app/api/bff/performances/[id]/cancel/route');
+    await POST(new Request('http://x', { method: 'POST', body: '{"reason":"부상"}' }), { params: Promise.resolve({ id: '7' }) });
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/performances/7/cancel');
+    expect(f.mock.calls[0][1]).toMatchObject({ method: 'POST', body: '{"reason":"부상"}' });
   });
 
   it('POST 등록은 본문을 BE로 전달', async () => {
@@ -43,7 +39,7 @@ describe('BFF 공연 라우트', () => {
     const f = okFetch(); vi.stubGlobal('fetch', f);
     const { PUT } = await import('@/app/api/bff/performances/[id]/route');
     await PUT(new Request('http://x', { method: 'PUT', body: '{}' }), { params: Promise.resolve({ id: '7' }) });
-    expect(String(f.mock.calls[0][0])).toContain('/api/performances/7');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/performances/7');
   });
 
   it('DELETE 단건은 BE 단건 경로', async () => {
@@ -51,24 +47,14 @@ describe('BFF 공연 라우트', () => {
     const { DELETE } = await import('@/app/api/bff/performances/[id]/route');
     await DELETE(new Request('http://x', { method: 'DELETE' }), { params: Promise.resolve({ id: '7' }) });
     expect((f.mock.calls[0][1] as RequestInit).method).toBe('DELETE');
-    expect(String(f.mock.calls[0][0])).toContain('/api/performances/7');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/performances/7');
   });
 
-  it('포스터 PUT은 file 파트가 있으면 FormData로 BE 포스터 경로에 전달', async () => {
-    const f = vi.fn(async (_url?: RequestInfo | URL, _init?: RequestInit) => beJson({ success: true, data: { id: 7, posterImageUrl: 'http://x/p.png' }, error: null }));
-    vi.stubGlobal('fetch', f);
+  it('포스터는 올려 둔 파일 번호를 BE 포스터 경로로 전달', async () => {
+    const f = okFetch(); vi.stubGlobal('fetch', f);
     const { PUT } = await import('@/app/api/bff/performances/[id]/poster/route');
-    const fd = new FormData();
-    fd.append('file', new Blob(['img'], { type: 'image/png' }), 'p.png');
-    const res = await PUT(new Request('http://x', { method: 'PUT', body: fd }), { params: Promise.resolve({ id: '7' }) });
-    expect(res.status).toBe(200);
-    expect(String(f.mock.calls[0][0])).toContain('/api/performances/7/poster');
-    expect((f.mock.calls[0][1] as RequestInit).body).toBeInstanceOf(FormData);
-  });
-
-  it('포스터 PUT은 file 파트 없으면 400', async () => {
-    const { PUT } = await import('@/app/api/bff/performances/[id]/poster/route');
-    const res = await PUT(new Request('http://x', { method: 'PUT', body: new FormData() }), { params: Promise.resolve({ id: '7' }) });
-    expect(res.status).toBe(400);
+    await PUT(new Request('http://x', { method: 'PUT', body: '{"uploadId":3}' }), { params: Promise.resolve({ id: '7' }) });
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/performances/7/poster');
+    expect(f.mock.calls[0][1]).toMatchObject({ method: 'PUT', body: '{"uploadId":3}' });
   });
 });

@@ -18,6 +18,14 @@ export function shouldShowHeader(pathname: string): boolean {
   return !HIDDEN_PREFIXES.some((prefix) => matchesPrefix(pathname, prefix));
 }
 
+/**
+ * 모바일 하단 탭을 보일 화면. 채팅방은 입력창이 화면 맨 아래에 붙으므로 감춘다.
+ * 채팅 목록(/chat)과 새 대화(/chat/new)에서는 보인다.
+ */
+export function shouldShowTabBar(pathname: string): boolean {
+  return shouldShowHeader(pathname) && !/^\/chat\/\d+$/.test(pathname);
+}
+
 /** 하위 경로(/feed/12)도 상위 링크(/feed)를 활성으로 본다. */
 export function isActive(pathname: string, href: string): boolean {
   return matchesPrefix(pathname, href);

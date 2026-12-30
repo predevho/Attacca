@@ -3,11 +3,10 @@ package com.back.global.security;
 import com.back.global.security.handler.JwtAccessDeniedHandler;
 import com.back.global.security.handler.JwtAuthenticationEntryPoint;
 import com.back.global.security.jwt.JwtAuthenticationFilter;
-import com.back.global.security.jwt.JwtProvider;
-import com.back.global.security.onboarding.OnboardingCompletionFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -21,10 +20,13 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final JwtProvider jwtProvider;
+    private static final String USER = Role.USER.name();
+    private static final String ADMIN = Role.ADMIN.name();
+    private static final String ONBOARDING = AccessTokenAuthenticator.ONBOARDING_ROLE;
+
+    private final AccessTokenAuthenticator authenticator;
     private final JwtAuthenticationEntryPoint authenticationEntryPoint;
     private final JwtAccessDeniedHandler accessDeniedHandler;
-    private final OnboardingCompletionFilter onboardingCompletionFilter;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -36,23 +38,25 @@ public class SecurityConfig {
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**").permitAll()
-                        .requestMatchers("/files/**").permitAll()
                         .requestMatchers("/ws/**").permitAll()
-                        // 로드밸런서·컨테이너 헬스체크용. health 하나만 연다
-                        // (application.yaml의 management.endpoints...include도 health뿐이지만,
-                        //  경로도 여기서 명시적으로 좁혀 둔다 — 나중에 노출을 늘려도 뚫리지 않게).
-                        .requestMatchers("/actuator/health").permitAll()
+                        // 컨테이너 헬스체크와 지표 수집용. 서버 안에서만 닿는 관리 포트에만 있다(application.yaml).
+                        // 노출하는 것을 늘려도 뚫리지 않게 경로를 하나씩 적는다.
+                        .requestMatchers("/actuator/health", "/actuator/prometheus").permitAll()
                         // 비인증 읽기 전용 경로. 이 아래에는 쓰기 엔드포인트를 두지 않는다
                         // (DOMAIN-NOTICE-STATUTE §6 — 공개 조회 규칙).
-                        .requestMatchers("/api/public/**").permitAll()
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                        .anyRequest().authenticated())
+                        .requestMatchers("/api/public/**", "/api/v1/public/**").permitAll()
+                        .requestMatchers("/api/admin/**", "/api/v1/admin/**").hasRole(ADMIN)
+                        // 가입을 마치지 않은 회원은 아래 둘만 쓸 수 있다(DOMAIN-MEMBER-STATUTE §3.1).
+                        .requestMatchers(HttpMethod.GET, "/api/members/me")
+                                .hasAnyRole(USER, ADMIN, ONBOARDING)
+                        .requestMatchers(HttpMethod.POST, "/api/members/me/onboarding")
+                                .hasRole(ONBOARDING)
+                        .anyRequest().hasAnyRole(USER, ADMIN))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
-                .addFilterBefore(new JwtAuthenticationFilter(jwtProvider),
-                        UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(onboardingCompletionFilter, JwtAuthenticationFilter.class);
+                .addFilterBefore(new JwtAuthenticationFilter(authenticator),
+                        UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

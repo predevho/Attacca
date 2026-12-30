@@ -8,7 +8,6 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
 import lombok.AccessLevel;
@@ -23,11 +22,7 @@ import lombok.NoArgsConstructor;
  * 공통 규칙(권한·soft delete·커버 이미지)이 세 벌로 복제된다.
  */
 @Entity
-@Table(name = "notice", indexes = {
-        // 달력 범위 조회 / 캐러셀 조회에 각각 대응한다.
-        @Index(name = "idx_notice_scheduled", columnList = "deleted_at, scheduled_at"),
-        @Index(name = "idx_notice_pinned", columnList = "deleted_at, pinned, created_at")
-})
+@Table(name = "notice")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Notice extends BaseEntity {

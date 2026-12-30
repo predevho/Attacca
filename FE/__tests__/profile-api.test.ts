@@ -1,40 +1,28 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mockUploads, uploadFile } from './helpers/uploadMock';
 
-const { getBff, putBff, putBffForm, deleteBff } = vi.hoisted(() => ({
-  getBff: vi.fn(),
+const { postBff, putBff } = vi.hoisted(() => ({
   putBff: vi.fn(),
-  putBffForm: vi.fn(),
-  deleteBff: vi.fn(),
+  postBff: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({
-  getBff,
   putBff,
-  putBffForm,
-  deleteBff,
+  postBff,
+  deleteBff: vi.fn(),
 }));
+vi.mock('@/lib/uploads/uploadFile', (original) => mockUploads(original));
 
 import {
-  loadProfilePageData,
   saveProfile,
-  uploadProfileImage,
+  changeProfileImage,
   changePassword,
-  withdrawMember,
+  requestWithdrawal,
+  sendWithdrawalCode,
 } from '@/features/profile/api/profileApi';
 
 describe('profileApi', () => {
   beforeEach(() => vi.clearAllMocks());
-
-  it('프로필 화면 데이터를 기존 BFF 경로에서 병렬로 조회한다', async () => {
-    getBff.mockResolvedValue({ ok: true, data: {}, message: null });
-
-    await loadProfilePageData();
-
-    expect(getBff).toHaveBeenCalledTimes(3);
-    expect(getBff).toHaveBeenCalledWith('/api/bff/me');
-    expect(getBff).toHaveBeenCalledWith('/api/bff/profile-options');
-    expect(getBff).toHaveBeenCalledWith('/api/bff/me/identity');
-  });
 
   it('프로필 저장은 악기와 소개만 보낸다', async () => {
     await saveProfile({ instruments: ['VIOLIN'], bio: '소개' });
@@ -45,12 +33,16 @@ describe('profileApi', () => {
     });
   });
 
-  it('이미지 업로드는 기존 multipart BFF 경로를 사용한다', async () => {
-    const form = new FormData();
+  it('사진은 저장소에 올린 뒤 그 번호를 프로필에 붙이고, 올리지 못하면 붙이지 않는다', async () => {
+    const photo = new File(['x'], 'a.png', { type: 'image/png' });
+    uploadFile.mockResolvedValueOnce({ ok: false, status: 409, message: '실패' });
+    expect(await changeProfileImage(7, photo)).toEqual({ ok: false, status: 409, message: '실패' });
+    expect(putBff).not.toHaveBeenCalled();
 
-    await uploadProfileImage(form);
-
-    expect(putBffForm).toHaveBeenCalledWith('/api/bff/me/profile/image', form);
+    uploadFile.mockResolvedValueOnce({ ok: true, data: 31, message: null });
+    await changeProfileImage(7, photo);
+    expect(uploadFile).toHaveBeenLastCalledWith(photo, 7);
+    expect(putBff).toHaveBeenCalledWith('/api/bff/me/profile/image', { uploadId: 31 }, 7);
   });
 
   it('비밀번호 변경 요청에는 확인란을 포함하지 않는다', async () => {
@@ -62,9 +54,13 @@ describe('profileApi', () => {
     });
   });
 
-  it('회원 탈퇴는 기존 DELETE BFF 경로를 사용한다', async () => {
-    await withdrawMember();
+  it('탈퇴 신청에는 화면을 연 회원의 번호를 함께 보낸다', async () => {
+    await requestWithdrawal(7, { password: 'pw' });
+    await sendWithdrawalCode(7);
 
-    expect(deleteBff).toHaveBeenCalledWith('/api/bff/members/me');
+    expect(postBff.mock.calls).toEqual([
+      ['/api/bff/members/me/withdrawal', { password: 'pw' }, 7],
+      ['/api/bff/members/me/withdrawal/code', undefined, 7],
+    ]);
   });
 });

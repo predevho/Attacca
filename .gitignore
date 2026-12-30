@@ -10,20 +10,26 @@
 # VS Code
 .vscode/
 
-# 로컬 파일 저장소 (storage.type=local)
+# 옛 로컬 파일 저장소
 BE/uploads/
 
 # Claude Code 로컬 실행 설정(포트 등 PC별 값)
 .claude/launch.json
 
-# 운영 환경변수(비밀값). .env.prod.example만 커밋한다.
-.env.prod
-.env.prod.bak*
+# 환경변수 파일(비밀값). 운영 값은 Parameter Store에 둔다. 값이 빈 예시만 커밋한다.
+.env
+.env.*
+!.env*.example
 
 # SSH 개인키. 레포에 들어가면 안 된다(공개 레포면 즉시 유출).
 # 키는 ~/.ssh/ 에 두는 것이 맞고, 여기 규칙은 실수 방지용 안전망이다.
 *.pem
 *.key
+*.ppk
+*.p12
+*.pfx
+*.jks
+*.keystore
 
 # PC별 JDK 경로 (org.gradle.java.home)
 BE/gradle.properties
@@ -33,3 +39,21 @@ deploy/certbot/
 
 # Codex 격리 작업공간
 .worktrees/
+
+# 점검 문서. 고치기 전의 취약점이 적혀 있다. 수정이 배포된 뒤에 이 줄을 지우고 올린다.
+docs/ops/audit/
+
+# Terraform 상태와 실제 값(계정 번호, 관리자 IP). infra/.gitignore와 함께 이중으로 막는다.
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+backend.hcl
+
+# DB 덤프
+*.dump
+*.sql.gz
+
+# Claude Code 개인 설정
+.claude/settings.local.json

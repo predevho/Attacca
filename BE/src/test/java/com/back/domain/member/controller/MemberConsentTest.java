@@ -10,6 +10,7 @@ import com.back.domain.member.entity.MemberConsent;
 import com.back.domain.member.repository.MemberConsentRepository;
 import com.back.domain.member.repository.MemberRepository;
 import com.back.domain.member.service.ConsentPolicy;
+import com.back.support.TestMail;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +41,9 @@ class MemberConsentTest {
     private MockMvc mockMvc;
 
     @Autowired
+    private TestMail mail;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -52,7 +56,7 @@ class MemberConsentTest {
         Map<String, Object> body = new HashMap<>();
         body.put("loginId", "consenter");
         body.put("password", "goodpassword");
-        body.put("email", "consent@attacca.com");
+        body.put("emailTicket", mail.signupTicket("consent@attacca.com"));
         body.put("nickname", "동의자");
         body.put("agreedTerms", terms);
         body.put("agreedPrivacy", privacy);
@@ -104,7 +108,7 @@ class MemberConsentTest {
         // 필드가 없으면 boolean 기본값 false 다. "빠뜨리면 통과"가 되지 않아야 한다.
         String body = objectMapper.writeValueAsString(Map.of(
                 "loginId", "nofield1", "password", "goodpassword",
-                "email", "nofield@attacca.com", "nickname", "무필드"));
+                "emailTicket", mail.signupTicket("nofield@attacca.com"), "nickname", "무필드"));
 
         mockMvc.perform(post("/api/auth/signup")
                         .contentType(MediaType.APPLICATION_JSON).content(body))

@@ -7,7 +7,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -48,32 +48,16 @@ describe('BFF 프로필 라우트', () => {
     expect(body.data.instruments[0]).toEqual({ code: 'VIOLIN', label: '바이올린' });
   });
 
-  it('PUT /api/bff/me/profile/image → file 파트를 BE로 멀티파트 전달', async () => {
+  it('PUT /api/bff/me/profile/image → 올려 둔 파일 번호를 BE로 전달', async () => {
     const fetchMock = vi.fn(async (_url?: RequestInfo | URL, _init?: RequestInit) => beJson(
       { success: true, data: { profileImageUrl: 'http://x/img.png' }, error: null }));
     vi.stubGlobal('fetch', fetchMock);
     const { PUT } = await import('@/app/api/bff/me/profile/image/route');
 
-    const fd = new FormData();
-    fd.append('file', new Blob(['img'], { type: 'image/png' }), 'a.png');
-    const req = new Request('http://localhost/api/bff/me/profile/image', { method: 'PUT', body: fd });
-    const res = await PUT(req);
-    const body = await res.json();
+    const res = await PUT(new Request('http://localhost/api/bff/me/profile/image', { method: 'PUT', body: '{"uploadId":3}' }));
 
-    expect(res.status).toBe(200);
-    expect(body.data.profileImageUrl).toBe('http://x/img.png');
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.body).toBeInstanceOf(FormData);
-    expect((init.body as FormData).get('file')).toBeInstanceOf(Blob);
-  });
-
-  it('PUT /api/bff/me/profile/image → file 파트 없으면 400', async () => {
-    const { PUT } = await import('@/app/api/bff/me/profile/image/route');
-    const req = new Request('http://localhost/api/bff/me/profile/image', { method: 'PUT', body: new FormData() });
-    const res = await PUT(req);
-    const body = await res.json();
-
-    expect(res.status).toBe(400);
-    expect(body.ok).toBe(false);
+    expect((await res.json()).data.profileImageUrl).toBe('http://x/img.png');
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/members/me/profile/image');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).body).toBe('{"uploadId":3}');
   });
 });

@@ -1,90 +1,51 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
 import { PageContainer } from '@/components/layout/PageContainer';
-import { useParams, useRouter } from 'next/navigation';
-import { getBff, putBff, putBffForm } from '@/lib/api';
-import { canEdit } from '@/lib/feed/logic';
 import { PerformanceForm } from '@/components/performance/PerformanceForm';
-import type { Me } from '@/lib/feed/types';
-import type { Performance, PerformanceFormValues } from '@/lib/performance/types';
-
-function toFormValues(p: Performance): PerformanceFormValues {
-  return {
-    title: p.title, description: p.description ?? '', performedAt: p.performedAt.slice(0, 16),
-    venue: p.venue, program: p.program ?? '', ticketInfo: p.ticketInfo ?? '', ticketUrl: p.ticketUrl ?? '',
-  };
-}
+import { LoadFailed } from '@/components/ui/LoadFailed';
+import { loginHref } from '@/lib/auth/loginHref';
+import { getBff, putBff } from '@/lib/api';
+import { useRequireMe } from '@/lib/auth/useRequireMe';
+import { canEdit } from '@/lib/feed/logic';
+import { useMoveFromHere } from '@/lib/navigation/useMoveFromHere';
+import { toFormValues } from '@/lib/performance/logic';
+import type { Performance } from '@/lib/performance/types';
 
 export default function EditPerformancePage() {
-  const router = useRouter();
-  const params = useParams<{ id: string }>();
-  const id = params.id;
-
-  const [me, setMe] = useState<Me | null>(null);
+  const moveTo = useMoveFromHere();
+  const { id } = useParams<{ id: string }>();
+  const { me, failed: identityFailed } = useRequireMe();
   const [performance, setPerformance] = useState<Performance | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-
-  useEffect(() => {
-    getBff('/api/bff/me/identity').then((r) => { if (r.ok) setMe(r.data as Me); else router.push('/login'); });
-  }, [router]);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     getBff<Performance>(`/api/bff/performances/${id}`).then((r) => {
       if (r.ok) setPerformance(r.data as Performance);
-      else router.push(`/performances/${id}`);
+      else if (r.status === 401) moveTo(loginHref());
+      else if (r.status === 404) moveTo(`/performances/${id}`);
+      else setLoadFailed(true);
     });
-  }, [id, router]);
+  }, [id, moveTo]);
 
-  // 주최자 아니면 상세로 (신원+공연 둘 다 준비된 뒤 판정)
+  const allowed = me && performance ? canEdit(me, performance.organizer.id) && !performance.cancellation : null;
+
+  // 주최자가 아니거나 취소한 공연이면 상세로 되돌린다.
   useEffect(() => {
-    if (me && performance && !canEdit(me, performance.organizer.id)) {
-      router.push(`/performances/${performance.id}`);
-    }
-  }, [me, performance, router]);
-
-  async function save(values: PerformanceFormValues) {
-    setSubmitting(true);
-    setError(null);
-    const r = await putBff<Performance>(`/api/bff/performances/${id}`, values);
-    setSubmitting(false);
-    if (r.ok) router.push(`/performances/${id}`);
-    else setError(r.message ?? '저장에 실패했습니다.');
-  }
-
-  async function onPoster(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploading(true);
-    const fd = new FormData();
-    fd.append('file', file);
-    const r = await putBffForm<Performance>(`/api/bff/performances/${id}/poster`, fd);
-    setUploading(false);
-    if (r.ok) setPerformance(r.data as Performance);
-    else setError(r.message ?? '포스터 업로드에 실패했습니다.');
-  }
-
-  if (!performance || !me) return <PageContainer width="narrow" className="mt-16 text-sm text-ink-faint">불러오는 중...</PageContainer>;
+    if (allowed === false) moveTo(`/performances/${id}`);
+  }, [allowed, id, moveTo]);
 
   return (
-    <PageContainer width="narrow" className="mt-8">
-      <h1 className="mb-4 text-2xl font-bold">공연 수정</h1>
-      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
-
-      <div className="mb-4 flex items-center gap-4">
-        {performance.posterImageUrl
-          ? <img src={performance.posterImageUrl} alt="" className="h-24 w-16 rounded object-cover" />
-          : <div className="flex h-24 w-16 items-center justify-center rounded bg-surface-muted text-xs text-ink-muted">포스터 없음</div>}
-        <label className="cursor-pointer rounded border border-line px-3 py-1.5 text-sm">
-          {uploading ? '업로드 중...' : '포스터 변경'}
-          <input type="file" accept="image/*" className="hidden" onChange={onPoster} disabled={uploading} />
-        </label>
-      </div>
-
-      <PerformanceForm initial={toFormValues(performance)} submitting={submitting} submitLabel="저장" onSubmit={save} />
+    <PageContainer width="narrow" className="pt-2 md:pt-6">
+      <h1 className="mb-5 mt-2 text-2xl font-bold tracking-tight">공연 수정</h1>
+      {identityFailed || loadFailed ? <LoadFailed /> : !me || !performance || !allowed ? (
+        // 주최자로 확인된 뒤에 폼을 연다. 먼저 열면 확인이 늦게 실패했을 때 입력한 내용이 사라진다.
+        <p role="status" className="py-10 text-center text-sm text-ink-faint">불러오는 중…</p>
+      ) : (
+        <PerformanceForm account={me.id} initial={toFormValues(performance)} posterUrl={performance.posterImageUrl} submitLabel="저장"
+          saveBody={(values) => putBff<Performance>(`/api/bff/performances/${id}`, values, me.id)} />
+      )}
     </PageContainer>
   );
 }
