@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -36,7 +37,7 @@ public class GlobalExceptionHandler {
         if (errorCode == ErrorCode.INTERNAL_SERVER_ERROR) {
             log.error("DB 제약 위반", e);
         } else {
-            log.warn("동시 요청이 유니크 제약에 걸림: {}", errorCode.getCode());
+            log.warn("DB가 요청을 거부함: {}", errorCode.getCode());
         }
         return ResponseEntity.status(errorCode.getStatus())
                 .body(ApiResponse.error(errorCode));
@@ -61,6 +62,15 @@ public class GlobalExceptionHandler {
             HttpRequestMethodNotSupportedException e) {
         ErrorCode errorCode = ErrorCode.METHOD_NOT_ALLOWED;
         log.warn("HttpRequestMethodNotSupportedException: method={}", e.getMethod());
+        return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.error(errorCode));
+    }
+
+    // JSON을 받는 경로에 text/plain 등을 보낸 요청. 클라이언트 실수이므로 415.
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException e) {
+        ErrorCode errorCode = ErrorCode.UNSUPPORTED_MEDIA_TYPE;
+        log.warn("HttpMediaTypeNotSupportedException: contentType={}", e.getContentType());
         return ResponseEntity.status(errorCode.getStatus())
                 .body(ApiResponse.error(errorCode));
     }
