@@ -71,6 +71,11 @@ run "create" {
   command = apply
 
   assert {
+    condition     = aws_db_instance.main.availability_zone == aws_subnet.public.availability_zone
+    error_message = "DB는 앱 서버와 같은 구역에 둔다. 나중에 옮기려면 DB를 다시 만들어야 한다."
+  }
+
+  assert {
     condition     = jsondecode(aws_ssm_document.deploy["attacca-deploy"].content).parameters.revision.allowedPattern == "^[0-9a-f]{40}$"
     error_message = "배포 명령에는 커밋 번호만 넣을 수 있어야 한다."
   }

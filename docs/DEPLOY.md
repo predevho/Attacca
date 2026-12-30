@@ -24,7 +24,7 @@
 
 ### 1. PC 준비
 
-aws CLI, Session Manager 플러그인, Terraform 1.15, Docker, `jq`가 필요하다. 이 문서의 명령은 Git Bash에서 실행한다. 루트가 아닌 IAM 관리자로 `aws login --profile <관리자 프로필>`을 실행해 브라우저로 로그인한다. 액세스 키는 만들지 않는다. `aws sts get-caller-identity`로 계정이 맞는지 확인한다.
+aws CLI, Session Manager 플러그인, Terraform 1.15, Docker, `jq`가 필요하다. **5단계에서 요금이 시작되므로 그 전에 모두 설치한다.** 이 문서의 명령은 저장소의 맨 위 폴더에서 Git Bash로 실행한다. 루트가 아닌 IAM 관리자로 `aws login --profile <관리자 프로필>`을 실행해 브라우저로 로그인한다. 액세스 키는 만들지 않는다. `aws sts get-caller-identity`로 계정이 맞는지 확인한다.
 
 ```bash
 export AWS_PROFILE=<관리자 프로필>
@@ -37,9 +37,8 @@ export MSYS_NO_PATHCONV=1   # Git Bash가 /attacca/... 를 윈도우 경로로 �
 ### 2. 상태 버킷과 GitHub 권한 만들기 (`infra/bootstrap`, 한 번)
 
 ```bash
-cd infra/bootstrap
-terraform init
-terraform apply \
+terraform -chdir=infra/bootstrap init
+terraform -chdir=infra/bootstrap apply \
   -var state_bucket_name=<비공개 버킷 이름> \
   -var files_bucket_name=<업로드 파일 버킷 이름> \
   -var github_repository=<아래에서 확인한 이름>
@@ -85,7 +84,18 @@ put_secret /attacca/app/secret/JWT_SECRET
 `INFRA_ENABLED`를 `true`로 바꾸고 Actions 탭에서 "인프라"를 실행한다. 계획이 나오면 내용을 확인하고 승인한다. 저장소가 공개라서 자세한 내용은 비공개 버킷에만 있다.
 
 ```bash
-aws s3 cp s3://<상태 버킷>/plans/<실행 번호>/plan.txt -
+aws s3 cp s3://<상태 버킷>/plans/<실행 ID>/plan.txt -
+```
+
+실행 ID는 실행 화면의 주소 끝에 있는 긴 번호다. 화면 요약에도 `plans/…` 경로가 나온다.
+
+적용이 끝나면 두 서버의 준비가 끝났는지 본다. 둘 다 `Success`여야 다음으로 간다. 5분이 지나도 아니면 서버에 접속해 `/var/log/cloud-init-output.log`를 보고, `sudo bash /var/lib/cloud/instance/user-data.txt`로 다시 실행한다.
+
+```bash
+id=$(aws ssm send-command --document-name AWS-RunShellScript --targets Key=tag:Project,Values=attacca \
+  --parameters 'commands=["cloud-init status --wait; test -f /var/lib/attacca-ready"]' \
+  --query Command.CommandId --output text | tr -d '\r')
+sleep 30; aws ssm list-command-invocations --command-id "$id" --query 'CommandInvocations[].[InstanceId,Status]' --output text
 ```
 
 ### 6. DB 준비 (한 번)
@@ -95,7 +105,7 @@ aws s3 cp s3://<상태 버킷>/plans/<실행 번호>/plan.txt -
 ```bash
 cp infra/production/backend.hcl.example infra/production/backend.hcl   # 버킷 이름을 채운다
 terraform -chdir=infra/production init -backend-config=backend.hcl
-infra/init-db.sh
+bash infra/init-db.sh
 ```
 
 ### 7. 도메인과 Vercel
@@ -114,7 +124,7 @@ infra/init-db.sh
 ### 8. 첫 배포
 
 1. `DEPLOY_ENABLED`를 `true`로 바꾸고 Actions 탭에서 CI를 실행한다. 이미지를 만들고 이어서 앱 서버에 배포한다.
-2. "배포"를 `monitoring`으로 한 번 실행해 모니터링을 켠다. 이후에는 관련 파일이 바뀔 때 자동으로 적용된다.
+2. "배포"를 `monitoring`으로 한 번 실행해 모니터링을 켠다. `revision`에는 방금 배포한 `main` 커밋의 전체 SHA를 넣는다(`git rev-parse origin/main`). 이후에는 관련 파일이 바뀔 때 자동으로 적용된다.
 3. **이번에는 API 주소가 `/api/v1`로 바뀌어 화면과 백엔드가 서로 맞는 버전이어야 한다.** 백엔드 배포가 끝난 직후 Vercel에서 같은 커밋을 Production으로 올린다.
 4. 아래 "배포 후 확인"을 한다.
 

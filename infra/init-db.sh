@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 앱이 쓸 DB와 계정을 만든다. RDS를 만든 뒤 첫 배포 전에 PC에서 한 번 실행한다. 다시 실행하면 비밀번호만 맞춘다.
 #
-#   AWS_PROFILE=<관리자 프로필> infra/init-db.sh
+#   AWS_PROFILE=<관리자 프로필> bash infra/init-db.sh
 #
 # 필요한 것: aws CLI와 Session Manager 플러그인, terraform, Docker.
 # RDS는 인터넷에 열려 있지 않으므로 앱 서버를 거쳐 이 PC의 15432 포트로 잇는다.
@@ -9,11 +9,13 @@
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
-output() { terraform -chdir="$(dirname "$0")/production" output -raw "$1"; }
+# 윈도우용 aws와 jq는 줄 끝에 CR을 붙인다. 그대로 두면 비밀번호가 달라진다.
+output() { terraform -chdir="$(dirname "$0")/production" output -raw "$1" | tr -d '\r'; }
+aws_text() { aws "$@" --output text | tr -d '\r'; }
 
 host=$(output database_address)
 secret=$(output database_admin_secret_arn)
-instance=$(aws ec2 describe-instances --output text --query 'Reservations[0].Instances[0].InstanceId' \
+instance=$(aws_text ec2 describe-instances --query 'Reservations[0].Instances[0].InstanceId' \
   --filters Name=tag:Name,Values=attacca-app Name=instance-state-name,Values=running)
 
 aws ssm start-session --target "$instance" \
@@ -23,11 +25,11 @@ tunnel=$!
 trap 'kill "$tunnel" 2>/dev/null || true' EXIT
 
 # 비밀번호는 명령줄이 아니라 환경값으로 넘긴다. 명령줄은 이 PC의 다른 프로그램이 볼 수 있다.
-credentials=$(aws secretsmanager get-secret-value --secret-id "$secret" --query SecretString --output text)
-PGPASSWORD=$(jq -r .password <<< "$credentials")
-PGUSER=$(jq -r .username <<< "$credentials")
-APP_PASSWORD=$(aws ssm get-parameter --name /attacca/app/secret/DB_PASSWORD --with-decryption \
-  --query Parameter.Value --output text)
+credentials=$(aws_text secretsmanager get-secret-value --secret-id "$secret" --query SecretString)
+PGPASSWORD=$(jq -r .password <<< "$credentials" | tr -d '\r')
+PGUSER=$(jq -r .username <<< "$credentials" | tr -d '\r')
+APP_PASSWORD=$(aws_text ssm get-parameter --name /attacca/app/secret/DB_PASSWORD --with-decryption \
+  --query Parameter.Value)
 export PGPASSWORD PGUSER APP_PASSWORD
 export PGHOST=${INIT_DB_HOST:-host.docker.internal} PGPORT=15432 PGSSLMODE=require
 

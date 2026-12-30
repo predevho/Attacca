@@ -64,6 +64,14 @@ resource "aws_instance" "server" {
 
   tags = { Name = "attacca-${each.key}" }
 
+  # 켜지자마자 프로그램을 내려받으므로 인터넷 길과 권한이 먼저 있어야 한다.
+  depends_on = [
+    aws_route_table_association.public,
+    aws_vpc_security_group_egress_rule.app,
+    aws_vpc_security_group_egress_rule.monitoring,
+    aws_iam_role_policy_attachment.ssm,
+  ]
+
   lifecycle {
     # 새 Ubuntu 이미지가 나오거나 초기화 스크립트를 고쳤다고 돌고 있는 서버를 다시 만들지 않는다.
     ignore_changes = [ami, user_data, associate_public_ip_address]
@@ -115,12 +123,15 @@ resource "aws_iam_role_policy_attachment" "ssm" {
 
   role       = aws_iam_role.server[each.key].name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+
+  # 이 정책은 모든 Parameter Store 값을 읽게 한다. 자기 것만 남기는 제한을 먼저 붙인다.
+  depends_on = [aws_iam_role_policy.server]
 }
 
 data "aws_iam_policy_document" "server" {
   for_each = local.servers
 
-  # AmazonSSMManagedInstanceCore는 모든 Parameter Store 값을 읽게 한다. 자기 것만 남긴다.
+  # 자기 것이 아닌 Parameter Store 값은 읽지 못하게 막는다.
   statement {
     effect        = "Deny"
     actions       = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
