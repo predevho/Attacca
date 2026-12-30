@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeCursorPage, shouldLoadMore, toggleLike, canEdit, canDelete } from '@/lib/feed/logic';
+import { mergeCursorPage, shouldLoadMore, canEdit, canDelete } from '@/lib/feed/logic';
 import type { Me } from '@/lib/feed/types';
 
 describe('mergeCursorPage', () => {
@@ -24,19 +24,6 @@ describe('shouldLoadMore', () => {
   it('로딩 중이면 false', () => expect(shouldLoadMore({ isLoading: true, nextCursor: 5 })).toBe(false));
   it('끝(null)이면 false', () => expect(shouldLoadMore({ isLoading: false, nextCursor: null })).toBe(false));
   it('로딩 아님 + 다음 커서 있으면 true', () => expect(shouldLoadMore({ isLoading: false, nextCursor: 5 })).toBe(true));
-});
-
-describe('toggleLike', () => {
-  it('안좋아요→좋아요: count+1', () => {
-    expect(toggleLike({ id: 1, likeCount: 2, likedByMe: false })).toEqual({ id: 1, likeCount: 3, likedByMe: true });
-  });
-  it('좋아요→안좋아요: count-1', () => {
-    expect(toggleLike({ id: 1, likeCount: 3, likedByMe: true })).toEqual({ id: 1, likeCount: 2, likedByMe: false });
-  });
-  it('두 번 적용하면 원상복구(롤백)', () => {
-    const item = { id: 1, likeCount: 2, likedByMe: false };
-    expect(toggleLike(toggleLike(item))).toEqual(item);
-  });
 });
 
 describe('canEdit / canDelete', () => {

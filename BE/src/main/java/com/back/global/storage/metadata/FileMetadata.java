@@ -58,25 +58,34 @@ public class FileMetadata extends BaseEntity {
         this.state = state;
     }
 
-    /** 프로필·포스터처럼 업로드 직후 사용하는 기존 도메인 파일을 만든다. */
-    public static FileMetadata createAttached(String storageKey, String originalName,
-                                              String contentType, long size, Long uploaderId) {
-        return new FileMetadata(storageKey, originalName, contentType, size, uploaderId,
-                AttachmentState.ATTACHED);
-    }
-
-    /** 게시글 저장 전 임시 업로드 파일을 만든다. */
-    public static FileMetadata createTemporary(String storageKey, String originalName,
+    /** 브라우저가 올리기 시작할 파일을 만든다. */
+    public static FileMetadata createUploading(String storageKey, String originalName,
                                                String contentType, long size, Long uploaderId) {
         return new FileMetadata(storageKey, originalName, contentType, size, uploaderId,
-                AttachmentState.TEMPORARY);
+                AttachmentState.UPLOADING);
+    }
+
+    public void completeUpload() {
+        this.state = AttachmentState.TEMPORARY;
     }
 
     public void attach() {
         this.state = AttachmentState.ATTACHED;
     }
 
+    public void markDeleting() {
+        this.state = AttachmentState.DELETING;
+    }
+
     public boolean isTemporary() {
         return state == AttachmentState.TEMPORARY;
+    }
+
+    public boolean isUploading() {
+        return state == AttachmentState.UPLOADING;
+    }
+
+    public boolean isImage() {
+        return contentType.startsWith("image/");
     }
 }

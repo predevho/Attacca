@@ -85,9 +85,7 @@ public class KakaoOAuthClient implements OAuthClient {
         KakaoAccount account = res.kakaoAccount();
         String email = account == null ? null : account.email();
         boolean verified = account != null && Boolean.TRUE.equals(account.isEmailVerified());
-        String nickname = (account != null && account.profile() != null)
-                ? account.profile().nickname() : null;
-        return new OAuthUserInfo(String.valueOf(res.id()), email, verified, nickname);
+        return new OAuthUserInfo(String.valueOf(res.id()), email, verified);
     }
 
     // --- 카카오 응답 매핑 DTO (package-private) ---
@@ -100,10 +98,6 @@ public class KakaoOAuthClient implements OAuthClient {
     }
 
     record KakaoAccount(@JsonProperty("email") String email,
-                        @JsonProperty("is_email_verified") Boolean isEmailVerified,
-                        @JsonProperty("profile") KakaoProfile profile) {
-    }
-
-    record KakaoProfile(@JsonProperty("nickname") String nickname) {
+                        @JsonProperty("is_email_verified") Boolean isEmailVerified) {
     }
 }

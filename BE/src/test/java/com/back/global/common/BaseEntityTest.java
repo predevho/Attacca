@@ -2,11 +2,8 @@ package com.back.global.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.back.domain.chat.entity.ChatMessage;
 import com.back.global.config.JpaAuditingConfig;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -22,17 +19,9 @@ class BaseEntityTest {
 
     @Test
     void persist_populatesCreatedAtAndUpdatedAt() {
-        SampleEntity saved = entityManager.persistFlushFind(new SampleEntity());
+        ChatMessage saved = entityManager.persistFlushFind(ChatMessage.create(1L, 2L, "안녕하세요"));
 
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isNotNull();
-    }
-
-    @Entity
-    static class SampleEntity extends BaseEntity {
-
-        @Id
-        @GeneratedValue(strategy = GenerationType.IDENTITY)
-        private Long id;
     }
 }

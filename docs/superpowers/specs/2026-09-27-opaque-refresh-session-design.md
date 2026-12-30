@@ -1,5 +1,7 @@
 # Opaque Refresh Session + 공용 신원 상태 설계
 
+> 2026-12-29: 회전하지 않는다는 결정과 Redis 저장 모델은 `2026-12-29-session-rotation-sid-design.md`로 대체하기로 확정했다. 구현 전까지 현재 코드는 이 문서를 따른다.
+
 ## 1. 목적과 확정 범위
 
 ### 목적

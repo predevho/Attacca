@@ -16,7 +16,7 @@ public record ChangePasswordRequest(
         @NotBlank(message = "현재 비밀번호를 입력해 주세요.") String currentPassword,
 
         @NotBlank(message = "새 비밀번호를 입력해 주세요.")
-        @Size(min = 8, max = 64, message = "비밀번호는 8자 이상 64자 이하여야 합니다.")
+        @Size(min = 8, max = 20, message = "비밀번호는 8자 이상 20자 이하여야 합니다.")
         @Pattern(regexp = "^\\S+$", message = "비밀번호에 공백은 쓸 수 없습니다.")
         String newPassword) {
 }

@@ -10,5 +10,5 @@ import type { IdParams } from '@/lib/server/routeParams';
  */
 export async function GET(_request: Request, { params }: IdParams) {
   const { id } = await params;
-  return proxyPublic(`/api/public/performances/${encodeURIComponent(id)}`);
+  return proxyPublic(`/api/v1/public/performances/${encodeURIComponent(id)}`);
 }

@@ -1,0 +1,23 @@
+apiVersion: 1
+
+# 주소는 저장소에 적지 않는다. up.sh가 Parameter Store에서 읽어 환경값으로 넣는다.
+contactPoints:
+  - name: Discord
+    receivers:
+      - {uid: discord, type: discord, settings: {url: $DISCORD_WEBHOOK_URL}}
+  - name: Discord와 이메일
+    receivers:
+      - {uid: urgent-discord, type: discord, settings: {url: $DISCORD_WEBHOOK_URL}}
+      - {uid: urgent-email, type: email, settings: {addresses: $ALERT_EMAIL}}
+
+policies:
+  - receiver: Discord
+    group_by: [alertname]
+    group_wait: 10s
+    group_interval: 5m
+    repeat_interval: 12h
+    routes:
+      # 바로 대응할 것만 이메일로도 보낸다.
+      - receiver: Discord와 이메일
+        object_matchers: [[severity, "=", critical]]
+        repeat_interval: 4h

@@ -1,83 +1,73 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
-const push = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+const router = { push: vi.fn() };
+vi.mock('next/navigation', () => ({ useRouter: () => router }));
 const getBff = vi.fn(); const postBff = vi.fn();
-vi.mock('@/lib/api', () => ({ getBff: (p: string) => getBff(p), postBff: (...a: unknown[]) => postBff(...a) }));
+vi.mock('@/lib/api', () => ({ getBff: (...a: unknown[]) => getBff(...a), postBff: (...a: unknown[]) => postBff(...a) }));
 
 import AdminVerifiedPerformersPage from '@/app/admin/verified-performers/page';
 
-const pageData = { content: [{ id: 1, memberId: 5, statement: '5년', evidenceUrls: [], status: 'PENDING',
-  decisionReason: null, decidedBy: null, decidedAt: null, createdAt: '' }], page: 0, totalPages: 1, last: true };
+const PATH = '/api/bff/admin/verified-performers';
+const application = (code: string) => ({
+  id: 1, memberId: 5, applicant: null, statement: '5년', evidenceUrls: [], status: 'PENDING', decisionReason: null, decidedBy: null,
+  decidedAt: null, createdAt: '2026-12-30T10:00:00', agreedPublicProfile: true, ownershipCode: { code, expiresAt: '2099-01-06T09:00:00' },
+});
+let identity: unknown;
+let items: unknown[];
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
-function mockAdmin(role: 'ADMIN' | 'USER') {
-  getBff.mockImplementation((p: string) => {
-    if (p.startsWith('/api/bff/me/identity')) return Promise.resolve({ ok: true, data: { id: 9, nickname: 'Adm', role, verified: false } });
-    if (p.startsWith('/api/bff/admin/verified-performers/applications')) return Promise.resolve({ ok: true, data: pageData });
-    return Promise.resolve({ ok: false, message: 'x' });
-  });
+beforeEach(() => {
+  [router.push, getBff, postBff].forEach((f) => f.mockReset());
+  identity = { ok: true, status: 200, data: { id: 9, nickname: 'Adm', role: 'ADMIN', verified: false } };
+  items = [application('ATTA-2222-3333-4444')];
+  getBff.mockImplementation(async (p: string) => (p.startsWith('/api/bff/me/identity') ? identity : { ok: true, status: 200, data: { items, nextCursor: null } }));
+});
+
+async function approve() {
+  fireEvent.click(await screen.findByRole('button', { name: '회원 #5 승인' }));
+  fireEvent.change(within(screen.getByRole('form', { name: '회원 #5 승인하기' })).getByLabelText('확인한 내용'), { target: { value: '블로그 소개' } });
+  click('승인하기');
 }
 
-beforeEach(() => { push.mockReset(); getBff.mockReset(); postBff.mockReset(); });
-
-describe('AdminVerifiedPerformersPage', () => {
-  it('비어드민이면 대시보드로 리다이렉트', async () => {
-    mockAdmin('USER');
+describe('인증 연주자 심사', () => {
+  it('관리자가 아니면 홈으로 보내고 목록을 읽지 않는다', async () => {
+    identity = { ok: true, status: 200, data: { id: 9, nickname: 'n', role: 'USER', verified: false } };
     render(<AdminVerifiedPerformersPage />);
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/feed'));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/'));
+    expect(getBff).toHaveBeenCalledTimes(1);
   });
 
-  it('어드민이면 목록 렌더', async () => {
-    mockAdmin('ADMIN');
+  it('비로그인이면 로그인으로 보낸다', async () => {
+    identity = { ok: false, status: 401, message: 'x' };
     render(<AdminVerifiedPerformersPage />);
-    expect(await screen.findByText(/회원 #5/)).toBeInTheDocument();
-    expect(screen.getByText('신청을 검토하고 처리합니다.')).toBeInTheDocument();
-    expect(screen.getByRole('tablist', { name: '신청 상태' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '심사 중' })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/login'));
   });
 
-  it('심사 카드 액션은 모바일에서도 충분한 터치 영역과 포커스 표시를 제공', async () => {
-    mockAdmin('ADMIN');
+  it('본 코드와 확인한 내용을 보내 승인하고 목록을 다시 읽는다', async () => {
+    postBff.mockImplementation(async () => { items = []; return { ok: true, status: 200 }; });
     render(<AdminVerifiedPerformersPage />);
-    const approve = await screen.findByRole('button', { name: '승인' });
-    expect(approve).toHaveClass('min-h-10', 'focus-visible:ring-2');
+    await approve();
+    expect(await screen.findByText('해당하는 신청이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('‘회원 #5’ 신청을 승인했습니다.');
+    expect(postBff).toHaveBeenCalledWith(`${PATH}/applications/1/approve`, { ownershipCode: 'ATTA-2222-3333-4444', checkedEvidence: '블로그 소개' }, 9);
+    expect(getBff).toHaveBeenCalledWith(`${PATH}/applications?status=PENDING`, 9);
   });
 
-  it('승인 클릭 시 approve BFF 호출', async () => {
-    mockAdmin('ADMIN');
-    postBff.mockResolvedValue({ ok: true, data: null });
+  it('그 사이 코드가 바뀌었으면 알리고 새 코드를 보여준다', async () => {
+    postBff.mockImplementation(async () => { items = [application('ATTA-5555-6666-7777')]; return { ok: false, status: 409, message: '신청자가 코드를 새로 받았습니다.' }; });
     render(<AdminVerifiedPerformersPage />);
-    fireEvent.click(await screen.findByRole('button', { name: '승인' }));
-    await waitFor(() => expect(postBff).toHaveBeenCalledWith('/api/bff/admin/verified-performers/applications/1/approve'));
+    await approve();
+    expect(await screen.findByRole('alert')).toHaveTextContent('코드를 새로 받았습니다');
+    expect(await screen.findByText('ATTA-5555-6666-7777')).toBeInTheDocument();
   });
 
-  it('직접지정 제출 시 grant BFF 호출', async () => {
-    mockAdmin('ADMIN');
-    postBff.mockResolvedValue({ ok: true, data: null });
+  it('직접 지정한다', async () => {
+    postBff.mockResolvedValue({ ok: true, status: 200 });
     render(<AdminVerifiedPerformersPage />);
-    await screen.findByText(/회원 #5/);
-    fireEvent.change(screen.getByLabelText('회원 id'), { target: { value: '7' } });
-    fireEvent.click(screen.getByRole('button', { name: '직접지정' }));
-    await waitFor(() => expect(postBff).toHaveBeenCalledWith('/api/bff/admin/verified-performers/grant', { memberId: 7, reason: null }));
-  });
-
-  it('비로그인이면 로그인으로 리다이렉트', async () => {
-    getBff.mockImplementation((p: string) => {
-      if (p.startsWith('/api/bff/me/identity')) return Promise.resolve({ ok: false, message: 'x' });
-      return Promise.resolve({ ok: false, message: 'x' });
-    });
-    render(<AdminVerifiedPerformersPage />);
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/login'));
-  });
-
-  it('거절 인라인 사유 제출 시 reject BFF 호출', async () => {
-    mockAdmin('ADMIN');
-    postBff.mockResolvedValue({ ok: true, data: null });
-    render(<AdminVerifiedPerformersPage />);
-    fireEvent.click(await screen.findByRole('button', { name: '거절' }));
-    fireEvent.change(screen.getByLabelText('처리 사유'), { target: { value: '증빙 부족' } });
-    fireEvent.click(screen.getByRole('button', { name: '제출' }));
-    await waitFor(() => expect(postBff).toHaveBeenCalledWith('/api/bff/admin/verified-performers/applications/1/reject', { reason: '증빙 부족' }));
+    fireEvent.change(await screen.findByLabelText('회원 번호'), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText('확인한 내용'), { target: { value: '공식 이메일' } });
+    fireEvent.click(screen.getByText('인증 연주자로 지정'));
+    await waitFor(() => expect(postBff).toHaveBeenCalledWith(`${PATH}/grant`, { memberId: 7, checkedEvidence: '공식 이메일', reason: null }, 9));
   });
 });

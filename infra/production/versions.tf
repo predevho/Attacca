@@ -1,7 +1,12 @@
 terraform {
-  required_version = ">= 1.15.0, < 2.0.0"
+  required_version = ">= 1.11"
 
-  backend "s3" {}
+  # 버킷 이름은 저장소에 적지 않고 init할 때 넣는다(backend.hcl.example).
+  backend "s3" {
+    key          = "production/terraform.tfstate"
+    region       = "ap-northeast-2"
+    use_lockfile = true
+  }
 
   required_providers {
     aws = {
@@ -12,6 +17,12 @@ terraform {
 }
 
 provider "aws" {
-  region  = var.aws_region
-  profile = var.aws_profile
+  region = var.region
+
+  default_tags {
+    tags = {
+      Project   = "attacca"
+      ManagedBy = "terraform"
+    }
+  }
 }

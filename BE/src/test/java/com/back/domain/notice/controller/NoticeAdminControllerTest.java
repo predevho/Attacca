@@ -9,8 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestLogin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +29,7 @@ class NoticeAdminControllerTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired MemberRepository memberRepository;
-    @Autowired JwtProvider jwtProvider;
+    @Autowired TestLogin testLogin;
 
     private String adminBearer;
     private String userBearer;
@@ -49,11 +48,12 @@ class NoticeAdminControllerTest {
     void setUp() {
         Member admin = memberRepository.save(
                 Member.createLocal("noticeadmin", "pw", "noticeadmin@x.com", "운영자"));
-        adminBearer = "Bearer " + jwtProvider.createAccessToken(admin.getId(), Role.ADMIN);
+        admin.promoteToAdmin();
+        adminBearer = "Bearer " + testLogin.accessToken(admin.getId());
 
         Member user = memberRepository.save(
                 Member.createLocal("noticeuser", "pw", "noticeuser@x.com", "일반회원"));
-        userBearer = "Bearer " + jwtProvider.createAccessToken(user.getId(), Role.USER);
+        userBearer = "Bearer " + testLogin.accessToken(user.getId());
     }
 
     private String register(String body) throws Exception {

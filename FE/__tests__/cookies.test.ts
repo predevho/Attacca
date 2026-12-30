@@ -14,7 +14,7 @@ function fakeStore(): CookieStore & { jar: Record<string, string> } {
 describe('cookies', () => {
   it('access/refresh 쿠키를 httpOnly로 설정한다', () => {
     const store = fakeStore();
-    setAuthCookies(store, 'A', 'R');
+    setAuthCookies(store, { accessToken: 'A', refreshSession: 'R', refreshExpiresIn: 604800 });
 
     expect(store.jar[ACCESS_COOKIE]).toBe('A');
     expect(store.jar[REFRESH_COOKIE]).toBe('R');
@@ -22,12 +22,18 @@ describe('cookies', () => {
     const opts = (store.set as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][2];
     expect(opts).toMatchObject({ httpOnly: true, sameSite: 'lax', path: '/', maxAge: 1800 });
     const refreshOpts = (store.set as unknown as { mock: { calls: unknown[][] } }).mock.calls[1][2];
-    expect(refreshOpts).toMatchObject({ maxAge: 1209600 });
+    expect(refreshOpts).toMatchObject({ maxAge: 604800 });
+  });
+
+  it.each([null, { accessToken: 'A' }, { accessToken: 'A', refreshSession: 'R' }])('빠진 값이 있으면(%o) 쿠키를 건드리지 않는다', (tokens) => {
+    const store = fakeStore();
+    expect(setAuthCookies(store, tokens)).toBe(false);
+    expect(store.set).not.toHaveBeenCalled();
   });
 
   it('두 쿠키를 모두 삭제한다', () => {
     const store = fakeStore();
-    setAuthCookies(store, 'A', 'R');
+    setAuthCookies(store, { accessToken: 'A', refreshSession: 'R', refreshExpiresIn: 604800 });
     clearAuthCookies(store);
 
     expect(store.jar[ACCESS_COOKIE]).toBeUndefined();

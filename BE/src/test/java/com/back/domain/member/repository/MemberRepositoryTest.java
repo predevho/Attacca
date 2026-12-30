@@ -35,7 +35,7 @@ class MemberRepositoryTest {
     @Test
     void existsByEmailAndNickname() {
         assertThat(memberRepository.existsByEmail("user@attacca.com")).isTrue();
-        assertThat(memberRepository.existsByNickname("재즈맨")).isTrue();
+        assertThat(memberRepository.existsByNickname("재즈맨", 0L)).isTrue();
         assertThat(memberRepository.findByEmail("user@attacca.com")).isPresent();
     }
 }

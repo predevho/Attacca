@@ -68,7 +68,7 @@ public class NoticeQueryService {
                     "달력 조회에는 from과 to가 모두 필요합니다.");
         }
         return noticeRepository
-                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAsc(
+                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAscIdAsc(
                         from, to, pageable);
     }
 

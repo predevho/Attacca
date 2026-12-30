@@ -1,30 +1,39 @@
 @import "tailwindcss";
 
 /*
- * 악보지 팔레트 — 헨레 악보의 종이(배경) · 음표(글자) · 표지(브랜드)에서 따왔다.
+ * 화면은 차분하게 두고 포스터와 사진이 색을 맡는다. 브랜드 색은 헨레 악보 표지의 남색이다.
  * 컴포넌트는 이 변수를 직접 쓰지 않고 @theme이 만든 유틸리티(bg-paper, text-ink ...)로만 쓴다.
  * 다크는 아래 미디어쿼리에서 값만 교체하므로 컴포넌트는 다크를 알지 못한다.
  */
 :root {
-  --paper: #f7f8fa;
+  --paper: #ffffff;
   --surface: #ffffff;
-  --surface-muted: #f2f4f6;
+  --surface-muted: #f3f5f7;
   --ink: #191f28;
   --ink-muted: #4e5968;
   --ink-faint: #667085;
-  --line: #e5e8eb;
-  --brand: #1b64da;
-  --brand-strong: #1459c1;
+  --line: #e3e7eb;
+  --brand: #2f5480;
+  --brand-strong: #24456b;
   --on-brand: #ffffff;
   --header: #ffffff;
   --on-header: #191f28;
-  --danger: #d92d20;
+  --danger: #b42318;
   --warn: #b54708;
   --success: #067647;
   --warning: #b54708;
-  --info: #175cd3;
-  --focus: #1b64da;
+  --info: #2f5480;
+  --focus: #2f5480;
   --on-danger: #ffffff;
+  /* 사진이 없는 회원 얼굴의 바탕과 글자. 모두 4.5:1을 넘는다. */
+  --avatar-0: #dbe4ee;
+  --on-avatar-0: #2b4666;
+  --avatar-1: #e9e0d3;
+  --on-avatar-1: #5f4a2c;
+  --avatar-2: #dce7df;
+  --on-avatar-2: #2c5340;
+  --avatar-3: #ecdcdc;
+  --on-avatar-3: #6d3838;
 
   /*
    * 사진 위에 글자를 얹기 위한 어둠막. 라이트/다크가 같은 값이다 —
@@ -36,25 +45,24 @@
 }
 
 /*
- * 밤의 무대(다크). 헤더만 명암이 반전된다 — 라이트에서는 짙은 표지,
- * 다크에서는 밝은 표지가 어둠 위로 떠오른다.
- * 헤더 바(#3d5a80)를 그대로 두고 글자만 본문 검정(#171717)으로 바꾸면
- * 대비가 2.5:1까지 떨어져 기준(4.5)에 못 미친다. 그래서 바 색 자체를 반전시킨다.
+ * 다크. 헤더도 본문과 같은 바탕을 쓴다.
+ * '시스템'과 '다크' 블록은 값이 같아야 한다(color-tokens.test.ts가 지킨다).
+ * 라이트는 :root 값을 그대로 쓰므로 따로 적지 않는다. 두 곳에 적으면 대비 검사를 받지 않는 값이 생긴다.
  */
 @media (prefers-color-scheme: dark) {
   [data-theme='system'] {
-    --paper: #1a1917;
-    --surface: #232120;
-    --surface-muted: #2c2a28;
-    --ink: #ede7da;
-    --ink-muted: #a8a296;
-    --ink-faint: #989188;  /* AA(4.5:1). 예전 #75706a은 surface 위 3.3:1 */
-    --line: #34312e;
+    --paper: #191a1d;
+    --surface: #202125;
+    --surface-muted: #25272b;
+    --ink: #eceae6;
+    --ink-muted: #b3b1ac;
+    --ink-faint: #9b9994;
+    --line: #313338;
     --brand: #8fb0ce;
     --brand-strong: #a9c6de;
     --on-brand: #16211c;
-    --header: #8fb0ce;
-    --on-header: #16211c;
+    --header: #191a1d;
+    --on-header: #eceae6;
     /* scrim/on-scrim은 사진 위 값이라 다크에서도 그대로 둔다. */
     --danger: #f87171;
     --warn: #fbbf24;
@@ -63,6 +71,14 @@
     --info: #93c5fd;
     --focus: #93c5fd;
     --on-danger: #2a1111;
+    --avatar-0: #2a3645;
+    --on-avatar-0: #b4cbe4;
+    --avatar-1: #3b3429;
+    --on-avatar-1: #dcc9a8;
+    --avatar-2: #28382f;
+    --on-avatar-2: #b0d3bf;
+    --avatar-3: #3f2c2c;
+    --on-avatar-3: #e2b9b9;
   }
 }
 
@@ -70,40 +86,20 @@
   color-scheme: light;
 }
 
-[data-theme='light'] {
-  --paper: #f7f8fa;
-  --surface: #ffffff;
-  --surface-muted: #f2f4f6;
-  --ink: #191f28;
-  --ink-muted: #4e5968;
-  --ink-faint: #6b7684;
-  --line: #e5e8eb;
-  --brand: #1b64da;
-  --brand-strong: #1459c1;
-  --on-brand: #ffffff;
-  --header: #ffffff;
-  --on-header: #191f28;
-  --danger: #d92d20;
-  --warning: #b54708;
-  --info: #175cd3;
-  --focus: #1b64da;
-  --on-danger: #ffffff;
-}
-
 [data-theme='dark'] {
   color-scheme: dark;
-  --paper: #1a1917;
-  --surface: #232120;
-  --surface-muted: #2c2a28;
-  --ink: #ede7da;
-  --ink-muted: #a8a296;
-  --ink-faint: #989188;
-  --line: #34312e;
+  --paper: #191a1d;
+  --surface: #202125;
+  --surface-muted: #25272b;
+  --ink: #eceae6;
+  --ink-muted: #b3b1ac;
+  --ink-faint: #9b9994;
+  --line: #313338;
   --brand: #8fb0ce;
   --brand-strong: #a9c6de;
   --on-brand: #16211c;
-  --header: #8fb0ce;
-  --on-header: #16211c;
+  --header: #191a1d;
+  --on-header: #eceae6;
   --danger: #f87171;
   --warn: #fbbf24;
   --success: #4ade80;
@@ -111,6 +107,14 @@
   --info: #93c5fd;
   --focus: #93c5fd;
   --on-danger: #2a1111;
+  --avatar-0: #2a3645;
+  --on-avatar-0: #b4cbe4;
+  --avatar-1: #3b3429;
+  --on-avatar-1: #dcc9a8;
+  --avatar-2: #28382f;
+  --on-avatar-2: #b0d3bf;
+  --avatar-3: #3f2c2c;
+  --on-avatar-3: #e2b9b9;
 }
 
 @theme inline {
@@ -135,13 +139,25 @@
   --color-info: var(--info);
   --color-focus: var(--focus);
   --color-on-danger: var(--on-danger);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-avatar-0: var(--avatar-0);
+  --color-on-avatar-0: var(--on-avatar-0);
+  --color-avatar-1: var(--avatar-1);
+  --color-on-avatar-1: var(--on-avatar-1);
+  --color-avatar-2: var(--avatar-2);
+  --color-on-avatar-2: var(--on-avatar-2);
+  --color-avatar-3: var(--avatar-3);
+  --color-on-avatar-3: var(--on-avatar-3);
+  /* 글꼴을 받는 동안과 받지 못했을 때는 기기의 한글 글꼴로 보여준다. */
+  /* 공연 제목과 큰 날짜에만 쓴다. 웹폰트는 app/performances/layout.tsx에서 불러온다. */
+  --font-title: "Noto Serif KR", "AppleMyungjo", "Batang", serif;
+  --font-sans: 'Pretendard Variable', Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
 }
 
 body {
   background: var(--paper);
   color: var(--ink);
+  word-break: keep-all; /* 한글은 낱말 단위로 줄을 바꾼다 */
+  overflow-wrap: anywhere; /* 띄어쓰기 없는 긴 글자와 주소는 화면을 넘지 않게 자른다 */
 }
 
 /* 활성 버튼은 클릭 가능 여부를 커서와 짧은 hover/active 피드백으로 함께 알린다. */
@@ -153,9 +169,7 @@ button:not(:disabled),
 
 button:not(:disabled):hover,
 [role='button']:not([aria-disabled='true']):hover {
-  filter: brightness(0.96);
-  outline: 1px solid var(--focus);
-  outline-offset: 1px;
+  filter: brightness(0.94);
 }
 
 button:not(:disabled):active,
@@ -168,7 +182,25 @@ button:disabled,
   cursor: not-allowed;
 }
 
+/* 화면 아래에 붙는 단추나 입력칸(data-bottom-bar)이 있으면 넓은 화면에서도 그만큼 비운다. 높이가 변하는 것은 --bottom-bar로 알린다. */
+html:has([data-bottom-bar]) {
+  scroll-padding-bottom: calc(var(--bottom-bar, 4.5rem) + 1rem);
+}
+
+/* 모바일에서 Tab으로 옮긴 초점이 하단 탭과 고정 버튼 뒤로 숨지 않게 한다. */
+@media (max-width: 47.99rem) {
+  html,
+  html:has([data-bottom-bar]) {
+    scroll-padding-bottom: calc(var(--bottom-bar, 4.5rem) + 4.5rem + env(safe-area-inset-bottom));
+  }
+}
+
 :where(a, button, input, textarea, select, [role='button']):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* 사진 보기 같은 창이 떠 있는 동안 뒤 화면이 함께 움직이지 않게 한다. */
+html:has(dialog[open]) {
+  overflow: hidden;
 }

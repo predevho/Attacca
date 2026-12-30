@@ -7,7 +7,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
@@ -25,7 +25,7 @@ describe('BFF 피드 게시글 라우트', () => {
     const res = await GET(new Request('http://localhost/api/bff/feed/posts?cursor=10&size=20'));
     expect(res.status).toBe(200);
     const url = String(fetchMock.mock.calls[0][0]);
-    expect(url).toContain('/api/feed/posts');
+    expect(url).toContain('/api/v1/feed/posts');
     expect(url).toContain('cursor=10');
     expect(url).toContain('size=20');
   });
@@ -51,6 +51,6 @@ describe('BFF 피드 게시글 라우트', () => {
 
     const res = await DELETE(new Request('http://localhost/x', { method: 'DELETE' }), { params: Promise.resolve({ id: '42' }) });
     expect(res.status).toBe(200);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/feed/posts/42');
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/v1/feed/posts/42');
   });
 });

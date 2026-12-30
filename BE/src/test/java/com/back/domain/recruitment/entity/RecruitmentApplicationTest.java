@@ -1,5 +1,6 @@
 package com.back.domain.recruitment.entity;
 
+import com.back.domain.member.entity.Instrument;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -11,7 +12,7 @@ class RecruitmentApplicationTest {
 
     @Test
     void 지원하면_PENDING으로_시작한다() {
-        RecruitmentApplication a = RecruitmentApplication.apply(10L, 20L, "첼로 파트 지원합니다");
+        RecruitmentApplication a = RecruitmentApplication.apply(10L, 20L, Instrument.CELLO, "첼로 파트 지원합니다");
 
         assertThat(a.getStatus()).isEqualTo(RecruitmentApplicationStatus.PENDING);
         assertThat(a.getPostingId()).isEqualTo(10L);
@@ -21,22 +22,22 @@ class RecruitmentApplicationTest {
 
     @Test
     void accept_reject_withdraw는_PENDING에서만_전이된다() {
-        RecruitmentApplication accepted = RecruitmentApplication.apply(10L, 20L, "m");
+        RecruitmentApplication accepted = RecruitmentApplication.apply(10L, 20L, Instrument.CELLO, "m");
         accepted.accept();
         assertThat(accepted.getStatus()).isEqualTo(RecruitmentApplicationStatus.ACCEPTED);
 
-        RecruitmentApplication rejected = RecruitmentApplication.apply(10L, 21L, "m");
+        RecruitmentApplication rejected = RecruitmentApplication.apply(10L, 21L, Instrument.CELLO, "m");
         rejected.reject();
         assertThat(rejected.getStatus()).isEqualTo(RecruitmentApplicationStatus.REJECTED);
 
-        RecruitmentApplication withdrawn = RecruitmentApplication.apply(10L, 22L, "m");
+        RecruitmentApplication withdrawn = RecruitmentApplication.apply(10L, 22L, Instrument.CELLO, "m");
         withdrawn.withdraw();
         assertThat(withdrawn.getStatus()).isEqualTo(RecruitmentApplicationStatus.WITHDRAWN);
     }
 
     @Test
     void 이미_처리된_지원을_다시_처리하면_예외() {
-        RecruitmentApplication a = RecruitmentApplication.apply(10L, 20L, "m");
+        RecruitmentApplication a = RecruitmentApplication.apply(10L, 20L, Instrument.CELLO, "m");
         a.accept();
 
         assertThatThrownBy(a::reject)

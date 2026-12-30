@@ -1,21 +1,24 @@
 # Attacca — 백엔드
 
-Spring Boot 3.4.5 / Java 21 / MySQL. 서비스 전체 소개는 [루트 README](../README.md)를 보세요.
+Spring Boot 3.4.5 / Java 21 / PostgreSQL 17. 서비스 전체 소개는 [루트 README](../README.md)를 보세요.
 
 ## 실행
 
 ```bash
-# 레포 루트에서 MySQL 먼저
+# 레포 루트에서 PostgreSQL, Redis, RabbitMQ, SeaweedFS(S3), Mailpit 먼저
 docker compose up -d
 
 cd BE && ./gradlew bootRun
 ```
 
-`http://localhost:8080`.
+`http://localhost:8080`. 보낸 메일은 Mailpit(`http://localhost:8025`)에서 봅니다.
+올린 파일은 SeaweedFS(`http://localhost:8333`)에 저장됩니다. 상태 확인과 지표는 관리 포트 `http://localhost:9000/actuator`에 있습니다.
 
 ⚠️ **JDK 21이 필요합니다.** Gradle 8.11.1은 JDK 25에서 Kotlin DSL 컴파일에 실패하고,
 에러가 `What went wrong: 25`로만 나와 원인을 찾기 어렵습니다. `JAVA_HOME`을 21로 맞추거나
 `gradle.properties`에 `org.gradle.java.home`을 지정하세요(PC별 값이라 커밋 대상이 아닙니다).
+
+`bootRun`은 로컬용 `JWT_SECRET`을 넣어 줍니다. IDE의 실행 버튼이나 jar로 켤 때는 32바이트 이상의 값을 직접 설정해야 합니다.
 
 시스템 환경변수 `DB_PASSWORD`가 이미 있으면 compose 기본값을 덮어써 접속이 거부됩니다.
 그럴 땐 명령행이 이깁니다.
@@ -27,17 +30,18 @@ cd BE && ./gradlew bootRun
 ## 테스트
 
 ```bash
-./gradlew test   # 373개
+./gradlew test
 ```
 
-H2 `test` 프로파일에서 돕니다. **`@SpringBootTest`에는 `@ActiveProfiles("test")`를 반드시 붙이세요.**
-없으면 MySQL에 접속하려다 실패합니다. `application-test.yaml`이 datasource와 저장소 루트를 덮어씁니다.
+Testcontainers가 PostgreSQL, Redis, RabbitMQ, SeaweedFS 컨테이너를 띄워 거기서 돕니다. **Docker가 켜져 있어야 합니다.**
+스키마는 운영과 같은 Flyway 파일로 만듭니다. 테스트 클래스가 끝날 때마다 모든 테이블을 비웁니다(`DatabaseCleaner`).
+`@SpringBootTest`에는 `@ActiveProfiles("test")`를 붙이세요. 예약 작업이 테스트 중에 끼어들지 않게 끕니다.
 
 ## 패키지
 
 ```
 com.back
-├── domain/{member,verifiedperformer,feed,performance,recruitment,chat,notice}
+├── domain/{member,verifiedperformer,feed,performance,recruitment,chat,notice,notification,report,follow,block}
 │   └── {controller,service,repository,entity,dto/{request,response}}
 └── global
     ├── config      공통 JPA·MVC 설정
@@ -45,7 +49,7 @@ com.back
     ├── websocket   STOMP 인증·접속 상태·설정
     ├── exception   전역 예외 처리, ErrorCode
     ├── common      BaseEntity, ApiResponse, PageResponse
-    └── storage     FileService와 첨부·어댑터·설정·메타데이터·정리 하위 패키지
+    └── storage     FileService와 업로드·첨부·어댑터·설정·메타데이터·정리 하위 패키지
 ```
 
 도메인 간에는 **엔티티를 직접 참조하지 않고 서비스 계층으로만** 협력합니다.

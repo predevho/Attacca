@@ -7,7 +7,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 
 const OLD_ENV = { ...process.env };
 beforeEach(() => {

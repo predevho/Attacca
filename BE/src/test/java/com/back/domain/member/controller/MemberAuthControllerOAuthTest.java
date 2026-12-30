@@ -51,7 +51,7 @@ class MemberAuthControllerOAuthTest {
     @Test
     void kakaoLogin_newVerifiedUser_returnsOnboardingTicket() throws Exception {
         when(kakaoOAuthClient.fetch(any(), any()))
-                .thenReturn(new OAuthUserInfo("kakao-1", "new@attacca.com", true, "카카오유저"));
+                .thenReturn(new OAuthUserInfo("kakao-1", "new@attacca.com", true));
 
         mockMvc.perform(post("/api/auth/oauth/kakao")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -67,7 +67,7 @@ class MemberAuthControllerOAuthTest {
     @Test
     void kakaoLogin_unverifiedEmail_returns401() throws Exception {
         when(kakaoOAuthClient.fetch(any(), any()))
-                .thenReturn(new OAuthUserInfo("kakao-2", "x@attacca.com", false, "미검증"));
+                .thenReturn(new OAuthUserInfo("kakao-2", "x@attacca.com", false));
 
         mockMvc.perform(post("/api/auth/oauth/kakao")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -79,7 +79,7 @@ class MemberAuthControllerOAuthTest {
     @Test
     void 신규_소셜_회원은_닉네임과_동의를_완료하기_전에는_일반_API를_쓸_수_없다() throws Exception {
         when(kakaoOAuthClient.fetch(any(), any()))
-                .thenReturn(new OAuthUserInfo("kakao-onboarding", "onboarding@attacca.com", true, "임시"));
+                .thenReturn(new OAuthUserInfo("kakao-onboarding", "onboarding@attacca.com", true));
 
         MvcResult login = mockMvc.perform(post("/api/auth/oauth/kakao")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -89,7 +89,7 @@ class MemberAuthControllerOAuthTest {
         String accessToken = objectMapper.readTree(login.getResponse().getContentAsString())
                 .path("data").path("onboardingTicket").asText();
 
-        mockMvc.perform(get("/api/feed/posts").header("Authorization", "Bearer " + accessToken))
+        mockMvc.perform(get("/api/v1/feed/posts").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.message").value("닉네임과 필수 약관 동의를 완료해 주세요."));
 
@@ -103,7 +103,7 @@ class MemberAuthControllerOAuthTest {
         String normalAccessToken = objectMapper.readTree(complete.getResponse().getContentAsString())
                 .path("data").path("accessToken").asText();
 
-        mockMvc.perform(get("/api/feed/posts").header("Authorization", "Bearer " + normalAccessToken))
+        mockMvc.perform(get("/api/v1/feed/posts").header("Authorization", "Bearer " + normalAccessToken))
                 .andExpect(status().isOk());
     }
 }

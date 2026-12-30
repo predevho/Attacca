@@ -1,0 +1,2 @@
+org.springframework.test.context.TestExecutionListener=com.back.support.DatabaseCleaner
+org.springframework.boot.env.EnvironmentPostProcessor=com.back.support.TestRedis,com.back.support.TestRabbit

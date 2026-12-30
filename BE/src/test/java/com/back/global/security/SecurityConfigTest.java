@@ -1,6 +1,10 @@
 package com.back.global.security;
 
+import java.time.Clock;
+import java.time.Instant;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -8,16 +12,18 @@ import com.back.global.security.handler.JwtAccessDeniedHandler;
 import com.back.global.security.handler.JwtAuthenticationEntryPoint;
 import com.back.global.security.jwt.JwtProperties;
 import com.back.global.security.jwt.JwtProvider;
-import com.back.global.security.onboarding.OnboardingCompletionFilter;
-import com.back.domain.member.repository.MemberRepository;
-import com.back.global.storage.config.StorageProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.back.global.security.session.SessionChecker;
+import com.back.global.security.session.SessionChecker.Result;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,6 +38,10 @@ import org.springframework.web.bind.annotation.RestController;
         SecurityConfigTest.TestBeans.class,
         SecurityConfigTest.TestController.class})
 class SecurityConfigTest {
+
+    private static final long USER = 1L;
+    private static final long ADMIN = 2L;
+    private static final long SIGNING_UP = 3L;
 
     @Autowired
     private MockMvc mockMvc;
@@ -49,78 +59,86 @@ class SecurityConfigTest {
 
     @Test
     void validUserToken_returns200() throws Exception {
-        String token = jwtProvider.createAccessToken(1L, Role.USER);
+        String token = jwtProvider.createAccessToken(1L, "sid", Instant.MAX);
         mockMvc.perform(get("/api/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
     }
 
     @Test
     void userToken_onAdminPath_returns403() throws Exception {
-        String token = jwtProvider.createAccessToken(1L, Role.USER);
-        mockMvc.perform(get("/api/admin/ping").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.resultCode").value("403-01"));
+        String token = jwtProvider.createAccessToken(1L, "sid", Instant.MAX);
+        for (String path : new String[] {"/api/admin/ping", "/api/v1/admin/ping"}) {
+            mockMvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.resultCode").value("403-01"));
+        }
     }
 
     @Test
     void adminToken_onAdminPath_returns200() throws Exception {
-        String token = jwtProvider.createAccessToken(1L, Role.ADMIN);
+        String token = jwtProvider.createAccessToken(ADMIN, "sid", Instant.MAX);
         mockMvc.perform(get("/api/admin/ping").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
     }
 
     @Test
-    void tamperedToken_returns401WithSignatureCode() throws Exception {
-        JwtProvider other = new JwtProvider(new JwtProperties(
-                "another-secret-key-long-enough-for-hs256-9876543210", 1800000L, 1209600000L));
-        String token = other.createAccessToken(1L, Role.USER);
-        mockMvc.perform(get("/api/me").header("Authorization", "Bearer " + token))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error.resultCode").value("401-03"));
+    void 가입을_마치지_않은_회원은_가입_완료에_필요한_API만_쓴다() throws Exception {
+        String ticket = "Bearer " + jwtProvider.createOnboardingTicket(SIGNING_UP);
+
+        mockMvc.perform(get("/api/me").header("Authorization", ticket))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.message").value("닉네임과 필수 약관 동의를 완료해 주세요."));
+        mockMvc.perform(get("/api/admin/ping").header("Authorization", ticket))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch("/api/members/me").header("Authorization", ticket))
+                .andExpect(status().isForbidden());
+        // 이 슬라이스에는 실제 컨트롤러가 없어 인가를 통과하면 404가 된다.
+        mockMvc.perform(get("/api/members/me").header("Authorization", ticket))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/members/me/onboarding").header("Authorization", ticket))
+                .andExpect(status().isNotFound());
     }
 
     @Test
-    void 파일_경로는_토큰_없이_접근_가능하다() throws Exception {
-        // 실제 저장 디렉터리에 해당 파일이 없으므로 404가 정상이다.
-        // 핵심은 401(인증 요구)이 아니라는 것 — 인가 규칙에서 permit 되었는지만 검증한다.
-        mockMvc.perform(get("/files/profile/2026/07/14/abc.png"))
-                .andExpect(status().isNotFound());
+    void 가입을_마친_회원은_가입_완료를_다시_부를_수_없다() throws Exception {
+        String token = jwtProvider.createAccessToken(USER, "sid", Instant.MAX);
+
+        mockMvc.perform(post("/api/members/me/onboarding").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void tamperedToken_returns401WithSignatureCode() throws Exception {
+        JwtProvider other = new JwtProvider(new JwtProperties("another-secret-key-long-enough-for-hs256-9876543210", 1800000L), Clock.systemUTC());
+        String token = other.createAccessToken(1L, "sid", Instant.MAX);
+        mockMvc.perform(get("/api/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.resultCode").value("401-03"));
     }
 
     @TestConfiguration
     static class TestBeans {
         @Bean
         JwtProperties jwtProperties() {
-            return new JwtProperties(
-                    "test-secret-key-that-is-long-enough-for-hs256-0123456789",
-                    1800000L, 1209600000L);
+            return new JwtProperties("test-secret-key-that-is-long-enough-for-hs256-0123456789", 1800000L);
         }
 
         @Bean
         JwtProvider jwtProvider(JwtProperties props) {
-            return new JwtProvider(props);
+            return new JwtProvider(props, Clock.systemUTC());
         }
 
-        // LocalFileServingConfig 는 WebMvcConfigurer 구현체라 @WebMvcTest 슬라이스가
-        // 자동으로 감지해 빈으로 만든다. 그 생성자가 요구하는 StorageProperties 를
-        // 여기서 제공하지 않으면 컨텍스트 로딩 자체가 실패한다(존재하지 않는 경로라도 무방).
+        // 로그인 상태 판정은 AccessTokenAuthenticatorTest가 맡는다. 여기서는 모두 로그인된 것으로 둔다.
         @Bean
-        StorageProperties storageProperties() {
-            return new StorageProperties("local",
-                    new StorageProperties.Local("build/test-files", "http://localhost:8080/files"),
-                    null);
-        }
-
-        @Bean
-        MemberRepository memberRepository() {
-            // 이 슬라이스는 인가 규칙만 검증한다. 실제 onboarding 분기는 통합 테스트가 맡는다.
-            return mock(MemberRepository.class);
-        }
-
-        @Bean
-        OnboardingCompletionFilter onboardingCompletionFilter(MemberRepository memberRepository,
-                ObjectMapper objectMapper) {
-            return new OnboardingCompletionFilter(memberRepository, objectMapper);
+        AccessTokenAuthenticator accessTokenAuthenticator(JwtProvider jwtProvider) {
+            SessionChecker sessions = mock(SessionChecker.class);
+            given(sessions.check(any(), any())).willReturn(Result.ALIVE);
+            Map<Long, MemberAccess> members = Map.of(
+                    USER, new MemberAccess(Role.USER, true),
+                    ADMIN, new MemberAccess(Role.ADMIN, true),
+                    SIGNING_UP, new MemberAccess(Role.USER, false));
+            return new AccessTokenAuthenticator(jwtProvider, sessions,
+                    id -> Optional.ofNullable(members.get(id)));
         }
     }
 
@@ -131,7 +149,7 @@ class SecurityConfigTest {
             return "me";
         }
 
-        @GetMapping("/api/admin/ping")
+        @GetMapping({"/api/admin/ping", "/api/v1/admin/ping"})
         public String adminPing() {
             return "pong";
         }

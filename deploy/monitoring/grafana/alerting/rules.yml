@@ -1,0 +1,170 @@
+apiVersion: 1
+
+# 기준값은 설계서 §8의 초기값이다. 2주 운영한 뒤 조정한다.
+# 규칙마다 A(값 조회)와 C(기준 비교)를 둔다. CloudWatch는 여러 시점을 주므로 B(마지막 값)를 거친다.
+groups:
+  - orgId: 1
+    name: 서비스
+    folder: Attacca
+    interval: 30s
+    rules:
+      # 30초마다 확인하므로 연속 3회 실패다.
+      - uid: service-down
+        title: 서비스 중단
+        labels: {severity: critical}
+        annotations: {summary: "API에 1분 넘게 접속할 수 없습니다."}
+        for: 1m
+        noDataState: Alerting
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "min(probe_success{job=\"public\"})"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1]}}]}}
+      - uid: server-errors
+        title: 서버 오류
+        labels: {severity: critical}
+        annotations: {summary: "5분 동안 서버 오류(5xx)가 {{ printf \"%.0f\" $$values.A.Value }}건 났습니다."}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "sum(increase(http_server_requests_seconds_count{status=~\"5..\"}[5m]))"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [9.5]}}]}}
+      - uid: app-metrics-missing
+        title: 앱 지표 끊김
+        labels: {severity: warning}
+        annotations: {summary: "앱 서버의 지표가 5분 넘게 오지 않습니다. 앱이나 Alloy가 멈췄을 수 있습니다."}
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "sum(up{job=\"spring\"})"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1]}}]}}
+      - uid: certificate
+        title: 인증서 만료 임박
+        labels: {severity: warning}
+        annotations: {summary: "HTTPS 인증서가 {{ printf \"%.0f\" $$values.A.Value }}일 뒤 만료됩니다. 자동 갱신이 실패하고 있습니다."}
+        for: 1h
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "min(probe_ssl_earliest_cert_expiry{job=\"public\"} - time()) / 86400"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [21]}}]}}
+      - uid: jobs
+        title: 예약 작업 실패
+        labels: {severity: warning}
+        annotations: {summary: "탈퇴 처리, 알림 메일, 파일 정리 중 1시간 안에 실패한 것이 있습니다."}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "sum(increase(member_withdrawal_failed_total[1h])) + sum(increase(notification_mail_failed_total[1h])) + sum(increase(storage_cleanup_failed_total[1h]))"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0.5]}}]}}
+
+  - orgId: 1
+    name: 서버
+    folder: Attacca
+    interval: 1m
+    rules:
+      - uid: memory
+        title: 메모리 부족
+        labels: {severity: warning}
+        annotations: {summary: "{{ $$labels.instance }} 서버의 메모리를 80% 넘게 쓰고 있습니다."}
+        for: 15m
+        noDataState: NoData
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [80]}}]}}
+      - uid: disk
+        title: 디스크 부족
+        labels: {severity: warning}
+        annotations: {summary: "{{ $$labels.instance }} 서버의 디스크를 80% 넘게 쓰고 있습니다."}
+        for: 15m
+        noDataState: NoData
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "100 * (1 - max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) / max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}))"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [80]}}]}}
+      - uid: swap
+        title: 스왑 증가
+        labels: {severity: warning}
+        annotations: {summary: "{{ $$labels.instance }} 서버의 스왑이 1시간 사이 200MB 넘게 늘었습니다. 메모리가 모자랍니다."}
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "delta(node_memory_SwapTotal_bytes[1h]) - delta(node_memory_SwapFree_bytes[1h])"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [200000000]}}]}}
+      - uid: rabbitmq-backlog
+        title: RabbitMQ 적체
+        labels: {severity: warning}
+        annotations: {summary: "RabbitMQ에 쌓인 메시지가 10분 넘게 늘고 있습니다."}
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "sum(rabbitmq_queue_messages) * (deriv(sum(rabbitmq_queue_messages)[10m:1m]) > bool 0)"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [100]}}]}}
+      - uid: rabbitmq-blocked
+        title: RabbitMQ 멈춤
+        labels: {severity: critical}
+        annotations: {summary: "RabbitMQ가 메모리나 디스크가 모자라 메시지를 받지 않습니다. 채팅이 전달되지 않습니다."}
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "max({__name__=~\"rabbitmq_alarms_memory_used_watermark|rabbitmq_alarms_free_disk_space_watermark\"})"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}}
+
+  - orgId: 1
+    name: AWS
+    folder: Attacca
+    interval: 5m
+    rules:
+      - uid: rds-storage
+        title: RDS 저장 공간 부족
+        labels: {severity: critical}
+        annotations: {summary: "RDS 저장 공간이 20%(4GB)보다 적게 남았습니다."}
+        for: 10m
+        noDataState: NoData
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: cloudwatch, relativeTimeRange: {from: 1800, to: 0}, model: {queryMode: Metrics, metricQueryType: 0, metricEditorMode: 0, region: default, namespace: AWS/RDS, metricName: FreeStorageSpace, dimensions: {DBInstanceIdentifier: [attacca]}, matchExact: true, statistic: Average, period: "300"}}
+          - {refId: B, datasourceUid: __expr__, model: {type: reduce, expression: A, reducer: last}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: B, conditions: [{evaluator: {type: lt, params: [4000000000]}}]}}
+      # db.t4g.micro의 한도는 약 80개다. 앱은 서버마다 10개를 쓴다.
+      - uid: rds-connections
+        title: RDS 연결 부족
+        labels: {severity: critical}
+        annotations: {summary: "RDS 연결을 80% 넘게 쓰고 있습니다."}
+        for: 10m
+        noDataState: NoData
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: cloudwatch, relativeTimeRange: {from: 1800, to: 0}, model: {queryMode: Metrics, metricQueryType: 0, metricEditorMode: 0, region: default, namespace: AWS/RDS, metricName: DatabaseConnections, dimensions: {DBInstanceIdentifier: [attacca]}, matchExact: true, statistic: Average, period: "300"}}
+          - {refId: B, datasourceUid: __expr__, model: {type: reduce, expression: A, reducer: last}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: B, conditions: [{evaluator: {type: gt, params: [64]}}]}}
+      - uid: cpu-credits
+        title: CPU 크레딧 부족
+        labels: {severity: warning}
+        annotations: {summary: "앱 서버의 CPU 크레딧이 거의 없습니다. 다 쓰면 서버가 크게 느려집니다."}
+        for: 30m
+        noDataState: NoData
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: cloudwatch, relativeTimeRange: {from: 1800, to: 0}, model: {queryMode: Metrics, metricQueryType: 0, metricEditorMode: 0, region: default, namespace: AWS/EC2, metricName: CPUCreditBalance, dimensions: {InstanceId: [$APP_INSTANCE_ID]}, matchExact: true, statistic: Average, period: "300"}}
+          - {refId: B, datasourceUid: __expr__, model: {type: reduce, expression: A, reducer: last}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: B, conditions: [{evaluator: {type: lt, params: [60]}}]}}

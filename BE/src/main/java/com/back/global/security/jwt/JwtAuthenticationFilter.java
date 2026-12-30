@@ -1,19 +1,13 @@
 package com.back.global.security.jwt;
 
-import com.back.global.exception.ErrorCode;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.UnsupportedJwtException;
-import io.jsonwebtoken.security.SignatureException;
+import com.back.global.exception.BusinessException;
+import com.back.global.security.AccessTokenAuthenticator;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -27,7 +21,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String ERROR_CODE_ATTRIBUTE = "errorCode";
     private static final String BEARER_PREFIX = "Bearer ";
 
-    private final JwtProvider jwtProvider;
+    private final AccessTokenAuthenticator authenticator;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -35,19 +29,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = resolveToken(request);
         if (token != null) {
             try {
-                Claims claims = jwtProvider.parse(token);
-                Authentication authentication = jwtProvider.getAuthentication(claims);
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-            } catch (ExpiredJwtException e) {
-                request.setAttribute(ERROR_CODE_ATTRIBUTE, ErrorCode.EXPIRED_TOKEN);
-            } catch (SignatureException e) {
-                request.setAttribute(ERROR_CODE_ATTRIBUTE, ErrorCode.INVALID_SIGNATURE);
-            } catch (MalformedJwtException e) {
-                request.setAttribute(ERROR_CODE_ATTRIBUTE, ErrorCode.MALFORMED_TOKEN);
-            } catch (UnsupportedJwtException e) {
-                request.setAttribute(ERROR_CODE_ATTRIBUTE, ErrorCode.UNSUPPORTED_TOKEN);
-            } catch (JwtException | IllegalArgumentException e) {
-                request.setAttribute(ERROR_CODE_ATTRIBUTE, ErrorCode.MALFORMED_TOKEN);
+                SecurityContextHolder.getContext().setAuthentication(authenticator.authenticate(token));
+            } catch (BusinessException e) {
+                request.setAttribute(ERROR_CODE_ATTRIBUTE, e.getErrorCode());
             }
         }
         filterChain.doFilter(request, response);

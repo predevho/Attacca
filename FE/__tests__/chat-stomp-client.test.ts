@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // @stomp/stompjs의 Client를 목으로 대체해 배선을 검증한다.
 const activate = vi.fn();
 const deactivate = vi.fn();
-const publish = vi.fn();
 // 인자를 선언해야 subscribe.mock.calls[0][0](목적지)·[1](콜백)이 타입을 갖는다.
 const subscribe = vi.fn((_destination: string, _cb: unknown) => ({ unsubscribe: vi.fn() }));
 let lastConfig: Record<string, unknown> = {};
@@ -19,7 +18,6 @@ class MockClient {
   constructor(config: Record<string, unknown>) { lastConfig = config; rememberClient(this); }
   activate = activate;
   deactivate = deactivate;
-  publish = publish;
   subscribe = (destination: string, cb: unknown) => {
     if (!this.connected) throw new Error('There is no underlying STOMP connection');
     return subscribe(destination, cb);
@@ -37,7 +35,7 @@ beforeEach(() => { vi.clearAllMocks(); lastConfig = {}; lastClient = null; });
 
 async function load() {
   const mod = await import('@/lib/chat/stompClient');
-  return mod.createChatSocket();
+  return mod.createChatSocket(9);
 }
 
 describe('stompClient', () => {
@@ -58,6 +56,52 @@ describe('stompClient', () => {
     vi.unstubAllGlobals();
   });
 
+  it('토큰을 받지 못해도 다시 연결하기를 멈추지 않는다', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(new Response('{"ok":false,"message":"점검"}', { status: 503 }))
+      .mockResolvedValue(new Response('{"ok":true,"data":{"token":"TK"},"message":null}')));
+    const s = await load();
+    const onError = vi.fn();
+    s.connect({ onError });
+
+    const connecting = (lastConfig.beforeConnect as () => Promise<void>)();
+    await vi.advanceTimersByTimeAsync(6000);
+    await connecting;
+
+    expect(lastClient!.connectHeaders.Authorization).toBe('Bearer TK');
+    expect(onError).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('로그인이 끝났으면 멈추고 알린다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":false,"message":"로그인이 필요합니다."}', { status: 401 })));
+    const s = await load();
+    const onStopped = vi.fn();
+    s.connect({ onStopped });
+
+    await (lastConfig.beforeConnect as () => Promise<void>)();
+
+    expect(deactivate).toHaveBeenCalled();
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith(401);
+    vi.unstubAllGlobals();
+  });
+
+  it('서버가 끊으면 알리고, 화면을 떠나며 끊은 것은 알리지 않는다', async () => {
+    const s = await load();
+    const onError = vi.fn();
+    s.connect({ onError });
+    const closed = lastConfig.onWebSocketClose as () => void;
+    closed();
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    s.disconnect();
+    closed();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   it('연결 전에 subscribeRoom을 호출해도 던지지 않고, 연결되면 그때 구독한다', async () => {
     const s = await load();
     s.connect();
@@ -66,7 +110,7 @@ describe('stompClient', () => {
     expect(subscribe).not.toHaveBeenCalled(); // 아직 CONNECTED 전
     simulateConnected();
     expect(subscribe).toHaveBeenCalledTimes(1);
-    expect(subscribe.mock.calls[0][0]).toBe('/topic/rooms/3');
+    expect(subscribe.mock.calls[0][0]).toBe('/topic/rooms.3');
   });
 
   it('재연결되면 기존 구독을 다시 건다', async () => {
@@ -89,13 +133,13 @@ describe('stompClient', () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
   });
 
-  it('subscribeRoom은 /topic/rooms/{id} 구독, 콜백은 id 있는 메시지만 전달', async () => {
+  it('subscribeRoom은 /topic/rooms.{id} 구독, 콜백은 id 있는 메시지만 전달', async () => {
     const s = await load();
     s.connect();
     const onMessage = vi.fn();
     s.subscribeRoom(3, onMessage);
     simulateConnected();
-    expect(subscribe.mock.calls[0][0]).toBe('/topic/rooms/3');
+    expect(subscribe.mock.calls[0][0]).toBe('/topic/rooms.3');
     const cb = subscribe.mock.calls[0][1] as (m: { body: string }) => void;
     cb({ body: JSON.stringify({ id: 10, roomId: 3, sender: { id: 2, nickname: 'A', verified: false }, content: 'hi', createdAt: '' }) });
     cb({ body: JSON.stringify({ type: 'TYPING', senderId: 2 }) }); // id 없음 → 무시
@@ -103,11 +147,19 @@ describe('stompClient', () => {
     expect(onMessage.mock.calls[0][0].id).toBe(10);
   });
 
-  it('send는 /app/rooms/{id}/send로 publish', async () => {
+  it('계정이 바뀌었으면 그 회원의 토큰으로 연결하지 않고 알린다', async () => {
+    const fetching = vi.fn(async (_url: string, _init: RequestInit) => new Response('{"ok":false,"message":"다른 계정"}', { status: 409 }));
+    vi.stubGlobal('fetch', fetching);
     const s = await load();
-    s.connect();
-    s.send(3, '안녕');
-    expect(publish).toHaveBeenCalledWith({ destination: '/app/rooms/3/send', body: JSON.stringify({ content: '안녕' }) });
+    const onStopped = vi.fn();
+    s.connect({ onStopped });
+
+    await (lastConfig.beforeConnect as () => Promise<void>)();
+
+    expect(fetching.mock.calls[0][1].headers).toEqual({ 'x-attacca-account': '9' });
+    expect(deactivate).toHaveBeenCalled();
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith(409);
+    vi.unstubAllGlobals();
   });
 
   it('disconnect는 deactivate', async () => {

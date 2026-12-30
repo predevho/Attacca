@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { validateNotice, hasError, type NoticeErrors } from '@/lib/notice/logic';
 import type { NoticeFormValues, NoticeType } from '@/lib/notice/types';
 import { Button } from '@/components/ui/Button';
-import { Field } from '@/components/ui/Field';
+import { Field, INPUT_CLASS } from '@/components/ui/Field';
 
 const TYPES: { key: NoticeType; label: string; hint: string }[] = [
   { key: 'NOTICE', label: '공지', hint: '운영 안내' },
@@ -75,34 +75,26 @@ export function NoticeForm({
       <Field label="제목" error={titleMsg}>
         <input value={form.title} onChange={(e) => set('title', e.target.value)}
           onBlur={blur('title')} aria-invalid={titleMsg ? true : undefined}
-          className={titleMsg
-            ? 'rounded border border-danger px-3 py-2'
-            : 'rounded border border-line px-3 py-2'} />
+          className={INPUT_CLASS} />
       </Field>
 
       <Field label={`본문 (${form.content.length}/5000)`} error={contentMsg}>
         <textarea value={form.content} onChange={(e) => set('content', e.target.value)}
           onBlur={blur('content')} aria-invalid={contentMsg ? true : undefined}
-          className={contentMsg
-            ? 'h-48 rounded border border-danger px-3 py-2'
-            : 'h-48 rounded border border-line px-3 py-2'} />
+          className={`${INPUT_CLASS} h-48`} />
       </Field>
 
-      <Field label="일시" error={scheduledMsg} hint={!scheduledMsg ? '비우면 달력에 표시되지 않습니다.' : undefined}>
+      <Field label="일시" error={scheduledMsg} hint="비우면 달력에 표시되지 않습니다.">
         <input type="datetime-local" value={form.scheduledAt}
           onChange={(e) => set('scheduledAt', e.target.value)} onBlur={blur('scheduledAt')}
           aria-invalid={scheduledMsg ? true : undefined}
-          className={scheduledMsg
-            ? 'rounded border border-danger px-3 py-2'
-            : 'rounded border border-line px-3 py-2'} />
+          className={INPUT_CLASS} />
       </Field>
 
       <Field label="장소" error={placeMsg}>
         <input value={form.place} onChange={(e) => set('place', e.target.value)}
           onBlur={blur('place')} aria-invalid={placeMsg ? true : undefined}
-          className={placeMsg
-            ? 'rounded border border-danger px-3 py-2'
-            : 'rounded border border-line px-3 py-2'} />
+          className={INPUT_CLASS} />
       </Field>
 
       <label className="flex items-start gap-2 text-sm">
@@ -110,18 +102,18 @@ export function NoticeForm({
           onChange={(e) => set('pinned', e.target.checked)} />
         <span>
           상단 고정
-          <span className="block text-xs text-ink-faint">홈 캐러셀에 실립니다.</span>
+          <span className="block text-xs text-ink-faint">홈 맨 위에 한 줄로 보입니다.</span>
         </span>
       </label>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="출처 이름" error={sourceNameMsg}>
           <input value={form.sourceName ?? ''} onChange={(e) => set('sourceName', e.target.value)} onBlur={blur('sourceName')}
-            aria-invalid={sourceNameMsg ? true : undefined} className="rounded border border-line px-3 py-2" />
+            aria-invalid={sourceNameMsg ? true : undefined} className={INPUT_CLASS} />
         </Field>
         <Field label="원문 링크" error={sourceUrlMsg}>
           <input type="url" value={form.sourceUrl ?? ''} onChange={(e) => set('sourceUrl', e.target.value)} onBlur={blur('sourceUrl')}
-            aria-invalid={sourceUrlMsg ? true : undefined} className="rounded border border-line px-3 py-2" />
+            aria-invalid={sourceUrlMsg ? true : undefined} className={INPUT_CLASS} />
         </Field>
       </div>
 

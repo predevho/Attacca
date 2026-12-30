@@ -74,7 +74,8 @@ class FeedRepositoryTest {
         postLikeRepository.save(PostLike.create(1L, 10L));
         postLikeRepository.save(PostLike.create(2L, 11L));
 
-        List<Long> liked = postLikeRepository.findLikedPostIds(1L, List.of(10L, 11L));
+        List<Long> liked = postLikeRepository.summarize(1L, List.of(10L, 11L)).stream()
+                .filter(LikeSummary::likedByMe).map(LikeSummary::id).toList();
         assertThat(liked).containsExactly(10L);
     }
 
@@ -84,8 +85,8 @@ class FeedRepositoryTest {
         commentLikeRepository.save(CommentLike.create(2L, 20L));
         commentLikeRepository.save(CommentLike.create(1L, 21L));
 
-        Map<Long, Long> counts = commentLikeRepository.countByCommentIds(List.of(20L, 21L)).stream()
-                .collect(Collectors.toMap(IdCount::getId, IdCount::getCount));
+        Map<Long, Long> counts = commentLikeRepository.summarize(1L, List.of(20L, 21L)).stream()
+                .collect(Collectors.toMap(LikeSummary::id, LikeSummary::count));
 
         assertThat(counts).containsEntry(20L, 2L).containsEntry(21L, 1L);
     }
@@ -95,7 +96,8 @@ class FeedRepositoryTest {
         commentLikeRepository.save(CommentLike.create(1L, 20L));
         commentLikeRepository.save(CommentLike.create(2L, 21L));
 
-        List<Long> liked = commentLikeRepository.findLikedCommentIds(1L, List.of(20L, 21L));
+        List<Long> liked = commentLikeRepository.summarize(1L, List.of(20L, 21L)).stream()
+                .filter(LikeSummary::likedByMe).map(LikeSummary::id).toList();
         assertThat(liked).containsExactly(20L);
     }
 

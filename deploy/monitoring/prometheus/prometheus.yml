@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 30s
+
+# 앱 서버의 지표는 Alloy가 보내 준다(remote write). 여기서는 이 서버에서 볼 수 있는 것만 모은다.
+scrape_configs:
+  - job_name: public
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    file_sd_configs:
+      - files: [/etc/prometheus-targets/public.json] # up.sh가 만든다
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__address__], target_label: instance}
+      - {target_label: __address__, replacement: "blackbox:9115"}
+
+  - job_name: host
+    static_configs:
+      - {targets: ["node-exporter:9100"], labels: {instance: monitoring}}

@@ -88,3 +88,38 @@ describe('useInfiniteList', () => {
     expect(io().observing).toBe(0);
   });
 });
+
+describe('reset', () => {
+  function ResetHarness({ fetchPage }: { fetchPage: (c: number | null) => Promise<CursorPage<Item> | null> }) {
+    const { items, isLoading, sentinelRef, hasMore, reset } = useInfiniteList<Item>(fetchPage);
+    return (
+      <div>
+        <p>{items.map((i) => i.id).join(',')}</p>
+        <span>loading:{String(isLoading)}</span>
+        <button onClick={() => reset({ items: [{ id: 9 }], nextCursor: 1 })}>reset</button>
+        {hasMore && <div ref={sentinelRef} />}
+      </div>
+    );
+  }
+
+  it('읽는 중이던 다음 쪽을 버리고, 새 경계부터 다시 이어 읽는다', async () => {
+    let finishOld: (page: CursorPage<Item>) => void = () => {};
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce({ items: [{ id: 3 }], nextCursor: 2 })
+      .mockReturnValueOnce(new Promise((resolve) => { finishOld = resolve; }))
+      .mockResolvedValueOnce({ items: [{ id: 8 }], nextCursor: null });
+    render(<ResetHarness fetchPage={fetchPage} />);
+    await screen.findByText('3');
+    await act(async () => { io().trigger(); });
+
+    await act(async () => { screen.getByRole('button', { name: 'reset' }).click(); });
+    expect(screen.getByText('9')).toBeInTheDocument();
+    expect(screen.getByText('loading:false')).toBeInTheDocument();
+    await act(async () => { finishOld({ items: [{ id: 2 }], nextCursor: null }); });
+    expect(screen.getByText('9')).toBeInTheDocument();
+
+    await act(async () => { io().trigger(); });
+    expect(await screen.findByText('9,8')).toBeInTheDocument();
+    expect(fetchPage).toHaveBeenLastCalledWith(1);
+  });
+});

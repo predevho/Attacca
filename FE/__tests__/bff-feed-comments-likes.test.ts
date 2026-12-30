@@ -8,7 +8,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
@@ -22,7 +22,7 @@ describe('BFF 피드 좋아요/댓글 라우트', () => {
     const f = ok(); vi.stubGlobal('fetch', f);
     const { POST } = await import('@/app/api/bff/feed/posts/[id]/like/route');
     await POST(new Request('http://x', { method: 'POST' }), { params: Promise.resolve({ id: '5' }) });
-    expect(String(f.mock.calls[0][0])).toContain('/api/feed/posts/5/like');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/feed/posts/5/like');
     expect((f.mock.calls[0][1] as RequestInit).method).toBe('POST');
   });
 
@@ -39,7 +39,7 @@ describe('BFF 피드 좋아요/댓글 라우트', () => {
     const { GET } = await import('@/app/api/bff/feed/posts/[id]/comments/route');
     await GET(new Request('http://x/api/bff/feed/posts/5/comments?cursor=3&size=20'), { params: Promise.resolve({ id: '5' }) });
     const url = String(f.mock.calls[0][0]);
-    expect(url).toContain('/api/feed/posts/5/comments');
+    expect(url).toContain('/api/v1/feed/posts/5/comments');
     expect(url).toContain('cursor=3');
   });
 
@@ -47,13 +47,13 @@ describe('BFF 피드 좋아요/댓글 라우트', () => {
     const f = ok(); vi.stubGlobal('fetch', f);
     const { DELETE } = await import('@/app/api/bff/feed/comments/[id]/route');
     await DELETE(new Request('http://x', { method: 'DELETE' }), { params: Promise.resolve({ id: '9' }) });
-    expect(String(f.mock.calls[0][0])).toContain('/api/feed/comments/9');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/feed/comments/9');
   });
 
   it('댓글 좋아요 POST → BE comments like 경로', async () => {
     const f = ok(); vi.stubGlobal('fetch', f);
     const { POST } = await import('@/app/api/bff/feed/comments/[id]/like/route');
     await POST(new Request('http://x', { method: 'POST' }), { params: Promise.resolve({ id: '9' }) });
-    expect(String(f.mock.calls[0][0])).toContain('/api/feed/comments/9/like');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/feed/comments/9/like');
   });
 });

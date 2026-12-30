@@ -93,7 +93,7 @@ targeted test
 
 ### refresh session 보안 구조
 
-브라우저에는 access token 쿠키만 남기고, refresh session은 opaque 값의 해시를 Redis에 TTL과 함께 보관하는 구조로 정리했다. 회전·grace period·로그아웃 폐기를 코드와 Redis TTL로 확인했으며, Redis에 저장된 실제 키와 운영 응답의 `Set-Cookie`를 사람이 직접 대조했다. 브라우저·컨테이너·Redis 세 지점의 증거를 연결한 사례다.
+브라우저는 access JWT와 opaque refresh session 값을 HttpOnly 쿠키로 갖고, 서버는 refresh session의 해시만 Redis에 TTL과 함께 보관하는 구조로 정리했다. 재발급은 access만 교체하며 회전과 grace period는 두지 않았다. 고정 TTL과 로그아웃 폐기를 코드와 Redis TTL로 확인했으며, Redis에 저장된 실제 키와 운영 응답의 `Set-Cookie`를 사람이 직접 대조했다. 브라우저·컨테이너·Redis 세 지점의 증거를 연결한 사례다.
 
 ### 외부 공연 반입 기능의 폐기
 

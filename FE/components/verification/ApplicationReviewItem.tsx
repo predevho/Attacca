@@ -1,95 +1,87 @@
 'use client';
 
 import { useState } from 'react';
-import { isHttpUrl, statusLabel, validateReason } from '@/lib/verification/logic';
+import Link from 'next/link';
+import { Button } from '@/components/ui/Button';
+import { Field, INPUT_CLASS } from '@/components/ui/Field';
+import { ExternalLinks } from '@/components/verification/ExternalLinks';
+import { fullDateTime } from '@/lib/time/kst';
+import { useNow } from '@/lib/useNow';
+import { usableCode, validateReason } from '@/lib/verification/logic';
 import type { Application } from '@/lib/verification/types';
 
-export function ApplicationReviewItem({
-  application, onApprove, onReject, onRevoke,
-}: {
+const MAX_LENGTH = 500;
+type Mode = 'approve' | 'reject' | 'revoke';
+const FORM: Record<Mode, { label: string; hint: string; submit: string }> = {
+  approve: { label: '확인한 내용', hint: '어느 주소에서 코드를 봤는지 적어 주세요. 신청자에게는 보이지 않습니다.', submit: '승인하기' },
+  reject: { label: '거절 사유', hint: '신청자에게 그대로 보입니다.', submit: '거절하기' },
+  revoke: { label: '철회 사유', hint: '회원에게 그대로 보입니다.', submit: '철회하기' },
+};
+
+type ApplicationReviewItemProps = {
   application: Application;
-  onApprove: (id: number) => void;
-  onReject: (id: number, reason: string) => void;
-  onRevoke: (id: number, reason: string) => void;
-}) {
-  const [mode, setMode] = useState<'reject' | 'revoke' | null>(null);
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  /** 다른 신청을 처리하는 중이면 누를 수 없다. */
+  busy: boolean;
+  /** 관리자가 본 코드를 함께 보낸다. 그 사이 코드가 바뀌었으면 서버가 승인하지 않는다. */
+  onApprove: (ownershipCode: string, checkedEvidence: string) => void;
+  onReject: (reason: string) => void;
+  onRevoke: (reason: string) => void;
+};
 
-  function open(next: 'reject' | 'revoke') {
+/** 관리자가 보는 인증 신청 하나. */
+export function ApplicationReviewItem({ application, busy, onApprove, onReject, onRevoke }: ApplicationReviewItemProps) {
+  const { applicant, memberId, statement, evidenceUrls, status, decisionReason, checkedEvidence, createdAt, decidedAt } = application;
+  const code = usableCode(application, useNow());
+  const name = applicant?.nickname ?? `회원 #${memberId}`;
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | undefined>();
+
+  function open(next: Mode) {
     setMode(next);
-    setReason('');
-    setError(null);
-  }
-  function cancel() {
-    setMode(null);
-    setReason('');
-    setError(null);
+    setText('');
+    setError(undefined);
   }
 
-  function submitReason() {
-    const err = validateReason(reason);
-    if (err) { setError(err); return; }
-    setError(null);
-    if (mode === 'reject') onReject(application.id, reason);
-    else if (mode === 'revoke') onRevoke(application.id, reason);
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy || !mode) return;
+    const problem = mode === 'approve' ? (text.trim() ? undefined : '무엇을 확인했는지 적어 주세요.') : validateReason(text) ?? undefined;
+    setError(problem);
+    if (problem) return;
+    if (mode === 'approve') { if (code) onApprove(code.code, text.trim()); }
+    else if (mode === 'reject') onReject(text.trim());
+    else onRevoke(text.trim());
   }
 
   return (
-    <li className="flex flex-col gap-3 rounded border border-line bg-surface p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        {/* 닉네임 없이 번호만 보이면 어드민이 누구를 승인하는지 모른 채 눌러야 한다. */}
-        <span className="text-sm font-medium">
-          {application.applicant
-            ? <>{application.applicant.nickname}
-                <span className="ml-1 text-xs font-normal text-ink-muted">#{application.memberId}</span></>
-            : <>회원 #{application.memberId}</>}
-        </span>
-        <span className="text-xs text-ink-muted">{statusLabel(application.status)}</span>
-      </div>
-      <p className="break-words whitespace-pre-wrap text-sm text-ink-muted">{application.statement}</p>
-      {application.evidenceUrls.length > 0 && (
-        <ul className="text-sm">
-          {application.evidenceUrls.map((u, i) => (
-            <li key={i}>
-              {isHttpUrl(u)
-                ? <a href={u} target="_blank" rel="noreferrer" className="break-words text-brand-strong underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">{u}</a>
-                : <span>{u}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {application.decisionReason && (
-        <p className="text-sm text-ink-muted">처리 사유: <span>{application.decisionReason}</span></p>
-      )}
-
-      {application.status === 'PENDING' && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => onApprove(application.id)}
-            className="min-h-10 rounded bg-brand px-3 py-2 text-xs text-on-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2">승인</button>
-          <button type="button" onClick={() => open('reject')}
-            className="min-h-10 rounded border border-line px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2">거절</button>
-        </div>
-      )}
-      {application.status === 'APPROVED' && (
-        <div className="flex gap-2">
-          <button type="button" onClick={() => open('revoke')}
-            className="rounded border border-line px-3 py-1 text-xs">철회</button>
-        </div>
-      )}
-
-      {mode && (
-        <div className="flex flex-col gap-2 rounded border border-line p-2">
-          <textarea aria-label="처리 사유" value={reason} maxLength={500}
-            onChange={(e) => setReason(e.target.value)} placeholder="처리 사유를 입력하세요"
-            className="h-20 w-full rounded border border-line px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand" />
-          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={submitReason}
-              className="min-h-10 rounded bg-brand px-3 py-2 text-xs text-on-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2">제출</button>
-            <button type="button" onClick={cancel}
-              className="min-h-10 rounded border border-line px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2">취소</button>
+    <li className="border-b border-line py-5">
+      <h2 className="break-words font-semibold">{name}{applicant && <span className="ml-1 text-[13px] font-normal text-ink-muted">#{memberId}</span>}</h2>
+      <p className="mt-1 text-[13px] text-ink-muted">{fullDateTime(createdAt)} 신청{decidedAt && ` · ${fullDateTime(decidedAt)} 처리`}</p>
+      {applicant && <Link href={`/members/${memberId}`} className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">프로필 보기</Link>}
+      {statement && <p className="mt-1 whitespace-pre-wrap leading-relaxed wrap-anywhere">{statement}</p>}
+      {evidenceUrls.length > 0 && <div className="mt-2 text-sm"><ExternalLinks urls={evidenceUrls} /></div>}
+      {decisionReason && <p className="mt-2 whitespace-pre-wrap text-sm wrap-anywhere">회원에게 남긴 말: {decisionReason}</p>}
+      {checkedEvidence && <p className="mt-2 whitespace-pre-wrap text-sm wrap-anywhere">확인한 내용: {checkedEvidence}</p>}
+      {status === 'PENDING' && (code
+        ? <p className="mt-3 text-sm">신청자의 계정에 이 코드가 있는지 확인하세요: <b className="select-all whitespace-nowrap font-mono">{code.code}</b> <span className="text-ink-muted">({fullDateTime(code.expiresAt)}까지)</span></p>
+        : <p className="mt-3 text-sm text-warning">{application.ownershipCode ? '코드의 기한이 지났습니다.' : '아직 코드를 받지 않았습니다.'} 신청자가 새 코드를 받아야 승인할 수 있습니다.</p>)}
+      {mode ? (
+        <form onSubmit={submit} noValidate aria-label={`${name} ${FORM[mode].submit}`} className="mt-3 max-w-lg">
+          <Field label={FORM[mode].label} hint={FORM[mode].hint} error={error}>
+            <textarea key={mode} autoFocus value={text} maxLength={MAX_LENGTH} readOnly={busy} aria-required
+              onChange={(event) => { setText(event.target.value); setError(undefined); }} className={`${INPUT_CLASS} h-24`} />
+          </Field>
+          <div className="mt-3 flex gap-2">
+            <Button type="submit" variant={mode === 'approve' ? 'primary' : 'danger'} disabled={busy || (mode === 'approve' && !code)} className="min-h-11 px-4">{FORM[mode].submit}</Button>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => setMode(null)} className="min-h-11 px-4">닫기</Button>
           </div>
+        </form>
+      ) : (
+        <div className="mt-3 flex gap-2 empty:hidden">
+          {status === 'PENDING' && code && <Button type="button" disabled={busy} aria-label={`${name} 승인`} onClick={() => open('approve')} className="min-h-11 px-4">승인</Button>}
+          {status === 'PENDING' && <Button type="button" variant="secondary" disabled={busy} aria-label={`${name} 거절`} onClick={() => open('reject')} className="min-h-11 px-4">거절</Button>}
+          {status === 'APPROVED' && <Button type="button" variant="secondary" disabled={busy} aria-label={`${name} 철회`} onClick={() => open('revoke')} className="min-h-11 px-4">철회</Button>}
         </div>
       )}
     </li>

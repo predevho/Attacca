@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { authedBeFetch } from '@/lib/server/session';
-import { setAuthCookies } from '@/lib/server/cookies';
+import { clearAuthCookies, setAuthCookies, type IssuedTokens } from '@/lib/server/cookies';
+import { userAgentHeader } from '@/lib/server/userAgent';
 import { bffResultJson } from '@/lib/server/bffProxy';
 
 /**
@@ -11,11 +12,13 @@ import { bffResultJson } from '@/lib/server/bffProxy';
 export async function PUT(request: Request) {
   const store = await cookies();
   const body = await request.text();
-  const res = await authedBeFetch(store, '/api/members/me/password', { method: 'PUT', body });
+  const res = await authedBeFetch(store, '/api/members/me/password', {
+    method: 'PUT', headers: userAgentHeader(request), body,
+  });
 
-  if (res.ok) {
-    const { accessToken, refreshSession } = res.data as { accessToken: string; refreshSession: string };
-    setAuthCookies(store, accessToken, refreshSession);
+  if (res.ok && !setAuthCookies(store, res.data as IssuedTokens | null)) {
+    clearAuthCookies(store); // 앞 로그인은 BE가 이미 끝냈다
+    return bffResultJson({ ...res, ok: false, status: 502, message: '비밀번호를 바꿨습니다. 새 비밀번호로 다시 로그인해 주세요.' });
   }
   return bffResultJson(res);
 }

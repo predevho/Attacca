@@ -43,7 +43,7 @@ class FeedLikeServiceTest {
         service.likePost(2L, postId);
         service.likePost(2L, postId); // 두 번째는 no-op
 
-        assertThat(postLikeRepository.countByPostId(postId)).isEqualTo(1);
+        assertThat(postLikeRepository.count()).isEqualTo(1);
     }
 
     @Test
@@ -53,7 +53,7 @@ class FeedLikeServiceTest {
         service.unlikePost(2L, postId);
         service.unlikePost(2L, postId); // 없어도 no-op
 
-        assertThat(postLikeRepository.countByPostId(postId)).isZero();
+        assertThat(postLikeRepository.count()).isZero();
     }
 
     @Test
@@ -69,7 +69,22 @@ class FeedLikeServiceTest {
         service.likeComment(2L, commentId);
         service.likeComment(2L, commentId);
 
-        assertThat(commentLikeRepository.countByCommentId(commentId)).isEqualTo(1);
+        assertThat(commentLikeRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void 삭제된_글의_댓글은_좋아요할_수_없지만_취소는_된다() {
+        service.likeComment(2L, commentId);
+        postRepository.findById(postId).orElseThrow().delete();
+        postRepository.flush();
+
+        assertThatThrownBy(() -> service.likeComment(3L, commentId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(t -> assertThat(((BusinessException) t).getErrorCode())
+                        .isEqualTo(ErrorCode.COMMENT_NOT_FOUND));
+        service.unlikeComment(2L, commentId);
+
+        assertThat(commentLikeRepository.count()).isZero();
     }
 
     @Test

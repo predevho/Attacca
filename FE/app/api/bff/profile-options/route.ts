@@ -1,3 +1,4 @@
-import { proxyAuthed } from '@/lib/server/bffProxy';
+import { proxyPublic } from '@/lib/server/bffProxy';
 
-export const GET = () => proxyAuthed('/api/members/profile-options');
+/** 악기 선택지. 비회원도 구인 목록을 파트로 거를 수 있어야 한다. */
+export const GET = () => proxyPublic('/api/v1/public/profile-options');

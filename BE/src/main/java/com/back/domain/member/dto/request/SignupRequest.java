@@ -1,6 +1,6 @@
 package com.back.domain.member.dto.request;
 
-import jakarta.validation.constraints.Email;
+import com.back.domain.member.entity.MemberIdentity;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -24,15 +24,11 @@ public record SignupRequest(
         @Pattern(regexp = "^\\S+$", message = "비밀번호에 공백은 쓸 수 없습니다.")
         String password,
 
-        @NotBlank(message = "이메일을 입력해 주세요.")
-        @Email(message = "이메일 형식이 올바르지 않습니다.")
-        @Size(max = 254, message = "이메일이 너무 깁니다.")
-        String email,
+        // 이메일은 받지 않는다. 확인한 이메일은 증표가 알고 있다.
+        @NotBlank(message = "이메일을 먼저 확인해 주세요.")
+        String emailTicket,
 
-        // 저장 전에 trim 한다(MemberService). MySQL 기본 collation이 후행 공백을 무시해,
-        // 다듬지 않으면 "홍길동"과 "홍길동 "이 같은 값으로 비교된다.
         @NotBlank(message = "닉네임을 입력해 주세요.")
-        @Pattern(regexp = "^\\s*\\S(.*\\S)?\\s*$", message = "닉네임을 입력해 주세요.")
         @Size(min = 2, max = 20, message = "닉네임은 2자 이상 20자 이하여야 합니다.")
         String nickname,
 
@@ -42,4 +38,9 @@ public record SignupRequest(
         // 무엇을 해야 하는지 알 수 없다. 서비스에서 CONSENT_REQUIRED(400-04)로 따로 답한다.
         boolean agreedTerms,
         boolean agreedPrivacy) {
+
+    /** 저장할 모양으로 먼저 맞춘다. 그래야 길이 검사가 공백과 풀어쓴 자모를 뺀 실제 글자 수를 센다. */
+    public SignupRequest {
+        nickname = nickname == null ? null : MemberIdentity.nickname(nickname);
+    }
 }

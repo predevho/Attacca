@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { ticketIdOf } from '@/lib/server/ticketId';
 
 /**
  * BE에 닿지 못했을 때 BFF는 502로 답해야 한다.
@@ -15,10 +16,16 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); delete jar.email_ticket_signup; delete jar.email_ticket_reset; });
+
+/** 이메일을 확인한 증표를 쿠키에 두고, 그것을 가리키는 요청 본문을 만든다. */
+function withEmailTicket(cookie: string) {
+  jar[cookie] = 'E';
+  return JSON.stringify({ ticketId: ticketIdOf('E') });
+}
 
 const req = (method: string, body?: string) =>
   new Request('http://x/api/bff/thing', { method, ...(body ? { body } : {}) });
@@ -33,16 +40,17 @@ function beUnreachable() {
 const CASES: { name: string; run: () => Promise<Response> }[] = [
   { name: 'GET /me', run: async () => (await import('@/app/api/bff/me/route')).GET() },
   { name: 'PUT /me/profile', run: async () => (await import('@/app/api/bff/me/profile/route')).PUT(req('PUT', '{}')) },
-  { name: 'PUT /me/profile/image', run: async () => {
-      const form = new FormData();
-      form.append('file', new Blob(['x'], { type: 'image/png' }), 'a.png');
-      return (await import('@/app/api/bff/me/profile/image/route'))
-        .PUT(new Request('http://x/api/bff/thing', { method: 'PUT', body: form }));
-    } },
+  { name: 'PUT /me/profile/image', run: async () => (await import('@/app/api/bff/me/profile/image/route')).PUT(req('PUT', '{}')) },
+  { name: 'POST /uploads', run: async () => (await import('@/app/api/bff/uploads/route')).POST(req('POST', '{}')) },
+  { name: 'POST /uploads/1/complete', run: async () => (await import('@/app/api/bff/uploads/[id]/complete/route')).POST(req('POST', '{}'), { params: Promise.resolve({ id: '1' }) }) },
   { name: 'GET /profile-options', run: async () => (await import('@/app/api/bff/profile-options/route')).GET() },
   { name: 'POST /login', run: async () => (await import('@/app/api/bff/login/route')).POST(req('POST', '{}')) },
-  { name: 'POST /signup', run: async () => (await import('@/app/api/bff/signup/route')).POST(req('POST', '{}')) },
-  { name: 'DELETE /members/me', run: async () => (await import('@/app/api/bff/members/me/route')).DELETE() },
+  { name: 'POST /signup', run: async () => (await import('@/app/api/bff/signup/route')).POST(req('POST', withEmailTicket('email_ticket_signup'))) },
+  { name: 'POST /password-reset', run: async () => (await import('@/app/api/bff/password-reset/route')).POST(req('POST', withEmailTicket('email_ticket_reset'))) },
+  { name: 'POST /email-codes', run: async () => (await import('@/app/api/bff/email-codes/route')).POST(req('POST', '{}')) },
+  { name: 'POST /email-codes/verify', run: async () => (await import('@/app/api/bff/email-codes/verify/route')).POST(req('POST', '{"purpose":"SIGNUP"}')) },
+  { name: 'POST /members/me/withdrawal', run: async () => (await import('@/app/api/bff/members/me/withdrawal/route')).POST(req('POST', '{}')) },
+  { name: 'POST /members/me/withdrawal/code', run: async () => (await import('@/app/api/bff/members/me/withdrawal/code/route')).POST() },
   { name: 'PUT /members/me/password', run: async () => (await import('@/app/api/bff/members/me/password/route')).PUT(req('PUT', '{}')) },
   { name: 'GET /admin/notices', run: async () => (await import('@/app/api/bff/admin/notices/route')).GET(req('GET')) },
   { name: 'POST /admin/notices', run: async () => (await import('@/app/api/bff/admin/notices/route')).POST(req('POST', '{}')) },
@@ -67,7 +75,7 @@ describe('BE 연결 실패 시 BFF status', () => {
 describe('토큰 격리', () => {
   it('로그인 응답 바디에 토큰이 없다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ success: true, data: { accessToken: 'AT', refreshSession: 'RT' }, error: null }),
+      JSON.stringify({ success: true, data: { accessToken: 'AT', refreshSession: 'RT', refreshExpiresIn: 604800 }, error: null }),
       { status: 200, headers: { 'content-type': 'application/json' } })));
     const { POST } = await import('@/app/api/bff/login/route');
     const res = await POST(req('POST', '{}'));
@@ -80,10 +88,40 @@ describe('토큰 격리', () => {
 
   it('비밀번호 변경 응답 바디에도 토큰이 없다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ success: true, data: { accessToken: 'AT2', refreshSession: 'RT2' }, error: null }),
+      JSON.stringify({ success: true, data: { accessToken: 'AT2', refreshSession: 'RT2', refreshExpiresIn: 604800 }, error: null }),
       { status: 200, headers: { 'content-type': 'application/json' } })));
     const { PUT } = await import('@/app/api/bff/members/me/password/route');
     const text = await (await PUT(req('PUT', '{}'))).text();
     expect(text).not.toContain('AT2');
+  });
+});
+
+describe('토큰이 빠진 성공 응답', () => {
+  it.each([
+    ['비밀번호 변경', async () => (await import('@/app/api/bff/members/me/password/route')).PUT(req('PUT', '{}'))],
+    ['가입 완료 요청', async () => (await import('@/app/api/bff/members/me/route')).POST(req('POST', '{}'))],
+  ])('%s: 처리됐지만 다시 로그인하라고 알린다', async (_name, run) => {
+    Object.assign(jar, { access_token: 'A', refresh_session: 'R' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"success":true,"data":{},"error":null}')));
+    const body = await (await run()).json();
+    expect(body.ok).toBe(false);
+    expect(body.message).toContain('다시 로그인');
+    expect(jar).toEqual({});
+  });
+});
+
+describe('모든 기기 로그아웃', () => {
+  const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
+  const run = async () => (await import('@/app/api/bff/me/sessions/route')).DELETE();
+
+  it('성공했을 때만 이 기기의 쿠키를 지운다', async () => {
+    Object.assign(jar, { access_token: 'A', refresh_session: 'R' });
+    answer(503, { success: false, data: null, error: { message: '안내' } });
+    expect((await run()).status).toBe(503);
+    expect(jar).toEqual({ access_token: 'A', refresh_session: 'R' });
+
+    answer(200, { success: true, data: null, error: null });
+    expect((await run()).status).toBe(200);
+    expect(jar).toEqual({});
   });
 });

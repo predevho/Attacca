@@ -13,8 +13,7 @@
       "당사자가 직접 쓰겠다고 하면 본인이 가입한 뒤 공연을 옮긴다(README '데이터 이관').",
       "profileImage 를 두지 않는 이유도 같다 — 사람 얼굴은 본인이 올리는 것이다."
     ],
-    "loginId": "archive",
-    "email": "archive@attacca.site",
+    "loginId": "attacca_archive",
     "nickname": "공연 아카이브",
     "instruments": ["PIANO"],
     "bio": "실제로 열린 공연 기록을 데모용으로 모아 둔 계정입니다. 공연 정보와 곡목은 각 공연의 프로그램에서 옮겼고, 출연자의 사진과 개인정보는 싣지 않았습니다."

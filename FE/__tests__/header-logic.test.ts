@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NAV_ITEMS, isActive, shouldShowHeader } from '@/lib/layout/header';
+import { NAV_ITEMS, isActive, shouldShowHeader, shouldShowTabBar } from '@/lib/layout/header';
 
 describe('shouldShowHeader', () => {
   it('로그인 화면에는 최소 헤더를 보여주고 회원가입 화면은 숨긴다', () => {
@@ -49,5 +49,16 @@ describe('홈(/) 활성 판정', () => {
     // '/'는 모든 경로의 접두사처럼 보이므로 여기서 새면 항상 홈이 활성이 된다.
     expect(isActive('/feed', '/')).toBe(false);
     expect(isActive('/performances/12', '/')).toBe(false);
+  });
+});
+
+describe('shouldShowTabBar', () => {
+  it('일반 화면과 채팅 목록에서는 보인다', () => {
+    expect(['/', '/feed/12', '/recruitments', '/chat', '/chat/new', '/login'].every(shouldShowTabBar)).toBe(true);
+  });
+
+  it('입력창이 바닥에 붙는 채팅방과 가입 화면에서는 감춘다', () => {
+    expect(shouldShowTabBar('/chat/3')).toBe(false);
+    expect(shouldShowTabBar('/signup')).toBe(false);
   });
 });

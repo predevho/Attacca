@@ -21,7 +21,8 @@ function walk(dir, out = []) {
 }
 
 function allowedFor(file) {
-  return ALLOWED.find((a) => file.endsWith(a.file))?.classes ?? [];
+  const posixPath = file.replaceAll('\\', '/'); // Windows 경로 구분자
+  return ALLOWED.find((a) => posixPath.endsWith(a.file))?.classes ?? [];
 }
 
 const problems = [];
@@ -37,9 +38,10 @@ for (const file of ROOTS.flatMap((r) => walk(r))) {
 
   // 테두리를 켜놓고(border, border-2, border-t ...) 색을 지정하지 않은 className
   for (const m of src.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
-    const cls = (m[1] ?? m[2] ?? '').split(/\s+/);
+    // 조건에 따라 고르는 색(${on ? 'border-ink' : 'border-line'})도 읽도록 따옴표와 중괄호에서도 나눈다
+    const cls = (m[1] ?? m[2] ?? '').split(/[\s'"{}]+/);
     const drawsBorder = cls.some((c) => /^border(-[0-9]+|-[trblxy](-[0-9]+)?)?$/.test(c));
-    const hasColor = cls.some((c) => /^border-(line|warn|success|danger|brand|brand-strong|current|transparent)$/.test(c));
+    const hasColor = cls.some((c) => /^border-(line|ink|ink-faint|warn|success|danger|brand|brand-strong|current|transparent)$/.test(c));
     if (drawsBorder && !hasColor) {
       const line = src.slice(0, m.index).split('\n').length;
       problems.push(`${file}:${line}  테두리 색 미지정`);

@@ -6,6 +6,7 @@ import com.back.domain.notice.entity.NoticeType;
 import com.back.domain.notice.service.NoticeCommandService;
 import com.back.domain.notice.service.NoticeQueryService;
 import com.back.global.common.ApiResponse;
+import com.back.global.storage.upload.UploadIdRequest;
 import com.back.global.common.PageResponse;
 import com.back.global.common.PageRequestPolicy;
 import jakarta.validation.Valid;
@@ -19,9 +20,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 공지 관리 API. 경로가 {@code /api/admin/**}이라 SecurityConfig의
@@ -69,8 +68,8 @@ public class NoticeAdminController {
 
     @PutMapping("/{id}/cover")
     public ApiResponse<NoticeResponse> cover(@AuthenticationPrincipal Long adminId,
-            @PathVariable Long id, @RequestPart("file") MultipartFile file) {
-        return ApiResponse.success(noticeCommandService.updateCover(adminId, id, file));
+            @PathVariable Long id, @Valid @RequestBody UploadIdRequest request) {
+        return ApiResponse.success(noticeCommandService.updateCover(adminId, id, request.uploadId()));
     }
 
 }

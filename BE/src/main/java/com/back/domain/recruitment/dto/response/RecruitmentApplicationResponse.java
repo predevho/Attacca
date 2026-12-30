@@ -1,5 +1,9 @@
 package com.back.domain.recruitment.dto.response;
 
+import com.back.domain.recruitment.dto.PostingBrief;
+import com.back.domain.recruitment.dto.PostingState;
+import com.back.domain.recruitment.entity.CancelParty;
+import com.back.domain.member.entity.Instrument;
 import com.back.domain.member.dto.MemberDisplay;
 import com.back.domain.recruitment.entity.RecruitmentApplication;
 import com.back.domain.recruitment.entity.RecruitmentApplicationStatus;
@@ -14,15 +18,26 @@ public record RecruitmentApplicationResponse(
          * 삭제된 공고를 가리키면 null 이다.
          */
         String postingTitle,
+        /** VISIBLE과 ABANDONED일 때만 공고를 열 수 있다. */
+        PostingState postingState,
         MemberDisplay applicant,
+        Instrument instrument,
         String message,
         RecruitmentApplicationStatus status,
+        /** 수락된 뒤 취소됐을 때만 있다. */
+        Cancellation cancellation,
         LocalDateTime createdAt,
         LocalDateTime updatedAt) {
 
+    public record Cancellation(CancelParty by, String reason, LocalDateTime canceledAt) {
+    }
+
     public static RecruitmentApplicationResponse of(RecruitmentApplication a,
-            MemberDisplay applicant, String postingTitle) {
-        return new RecruitmentApplicationResponse(a.getId(), a.getPostingId(), postingTitle,
-                applicant, a.getMessage(), a.getStatus(), a.getCreatedAt(), a.getUpdatedAt());
+            MemberDisplay applicant, PostingBrief posting) {
+        return new RecruitmentApplicationResponse(a.getId(), a.getPostingId(), posting.title(), posting.state(),
+                applicant, a.getInstrument(), a.getMessage(), a.getStatus(),
+                a.getCanceledBy() == null ? null
+                        : new Cancellation(a.getCanceledBy(), a.getCancelReason(), a.getCanceledAt()),
+                a.getCreatedAt(), a.getUpdatedAt());
     }
 }

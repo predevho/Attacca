@@ -94,26 +94,27 @@ CI와 운영 smoke를 단계별 게이트로 사용하고, 결정 이유와 미�
 ![JWT](https://img.shields.io/badge/JWT-0.12.6-000000?logo=jsonwebtokens&logoColor=white)
 ![Gradle](https://img.shields.io/badge/Gradle-8.11.1-02303A?logo=gradle&logoColor=white)
 
-- Spring Security + 30분 JWT `access_token` HttpOnly 쿠키 + 14일 opaque `refresh_session` HttpOnly 쿠키/Redis SHA-256 allowlist rotation + 카카오 OAuth2
-- WebSocket(STOMP) — 단일 BE 인스턴스의 인메모리 Simple Broker
+- Spring Security + 30분 JWT `access_token` HttpOnly 쿠키 + 재발급마다 바뀌는 `refresh_session` HttpOnly 쿠키(7일, 최대 14일)/Redis 기기별 세션 + 카카오 OAuth2
+- WebSocket(STOMP) — RabbitMQ relay로 여러 백엔드 사이에 메시지 전달, 접속 상태는 Redis에 공유
 - Spring Data JPA, Bean Validation, Actuator
-- 파일 저장 추상화(`FileStorage`) — 현재 EC2 Docker volume 로컬 저장, S3 구현은 미검증
+- 파일은 브라우저가 S3에 직접 업로드하고 CloudFront로 제공, 채팅은 RabbitMQ STOMP relay로 전달
 
 ### Database & Infra
 
-![MySQL 8.4](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
 ![Redis 7](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-FF6600?logo=rabbitmq&logoColor=white)
 ![Flyway](https://img.shields.io/badge/Flyway-Migrations-CC0200?logo=flyway&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-![Nginx](https://img.shields.io/badge/Nginx-1.27-009639?logo=nginx&logoColor=white)
+![Nginx](https://img.shields.io/badge/Nginx-1.31-009639?logo=nginx&logoColor=white)
 ![AWS EC2](https://img.shields.io/badge/AWS-EC2-FF9900?logo=amazonaws&logoColor=white)
 ![Terraform](https://img.shields.io/badge/Terraform-Infrastructure-844FBA?logo=terraform&logoColor=white)
 
-- 운영 경로: Vercel 공개 FE / AWS EC2의 Nginx·Spring BE·WebSocket·Redis / 별도 AWS RDS MySQL
+- 화면은 Vercel, 백엔드는 AWS EC2(Nginx·Spring Boot·Redis·RabbitMQ)와 RDS PostgreSQL 17
 - 스키마 변경: Flyway + `ddl-auto: validate`
-- 업로드: EC2 Docker volume 로컬 저장. S3 전환과 백업 정책은 별도 검증 항목
-- EC2의 FE 컨테이너는 롤백 후보로 유지하며 공개 FE 경로로 사용하지 않음
-- Blue/Green과 다중 BE는 외부 STOMP broker relay·공유 presence 설계 전까지 보류
+- Nginx 블루/그린 배포. 새 버전에 이상이 있으면 이전 버전으로 자동 복귀
+- 별도 서버의 Prometheus·Loki·Grafana가 지표와 로그를 모아 Discord와 이메일로 알림
+- 코드와 설정을 만들고 PC에서 시험한 상태이며, 새 AWS 환경은 아직 만들지 않음
 
 ### Frontend
 
@@ -134,10 +135,9 @@ CI와 운영 smoke를 단계별 게이트로 사용하고, 결정 이유와 미�
 ![GHCR](https://img.shields.io/badge/GHCR-Container%20Images-2088FF?logo=github&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-Frontend-000000?logo=vercel&logoColor=white)
 
-- GitHub Actions가 BE·FE를 검사하고 같은 commit SHA의 이미지를 GHCR에 게시
-- EC2 systemd pull timer가 이미지를 확인해 컨테이너를 갱신
-- EC2 updater가 BE·FE 이미지 revision 일치와 BE health를 자동 확인
-- 브라우저 smoke는 자동 CI 게이트가 아니라 배포 후 수동 확인
+- GitHub Actions가 BE·FE·배포 스크립트·Terraform을 검사하고 백엔드 이미지를 GHCR에 게시
+- 임시 AWS 권한으로 SSM 배포 명령을 실행(장기 키와 SSH 포트 없음)
+- 인프라 변경은 계획을 비공개로 저장하고 승인한 계획 그대로 적용
 
 데이터베이스 테이블과 관계는 [ERD 문서](docs/ERD.md)에서 확인할 수 있습니다.
 
@@ -145,43 +145,38 @@ CI와 운영 smoke를 단계별 게이트로 사용하고, 결정 이유와 미�
 
 ## 시스템 아키텍처
 
-현재 공개 웹은 Vercel의 Next.js 프론트엔드에서 제공됩니다. AWS EC2에는 Nginx·Spring Boot·WebSocket·Redis·로컬 업로드 볼륨이 있고, MySQL은 EC2 컨테이너가 아닌 별도 AWS RDS에서 운영됩니다. EC2의 FE 컨테이너는 롤백 후보로 남아 있지만 공개 트래픽 경로는 아닙니다. 브라우저는 일반 API를 Next.js BFF를 통해 호출하고, 실시간 채팅은 EC2의 WebSocket endpoint에 직접 연결합니다.
+화면은 Vercel의 Next.js가, API와 채팅은 AWS EC2의 Spring Boot가 맡습니다. 브라우저는 일반 API를 Next.js BFF를 통해 부르고, 채팅(WebSocket)과 파일 업로드(S3)만 직접 연결합니다. 앱 서버에는 백엔드 자리가 둘 있어 배포할 때 새 버전으로 바꿔 끼웁니다.
 
 ```mermaid
 flowchart LR
     Browser["Browser"]
-    Vercel["Vercel<br/>Next.js App Router + BFF"]
-    Nginx["AWS EC2 Nginx<br/>TLS / API routing / WS upgrade"]
-    BE["Spring Boot BE<br/>REST + STOMP"]
-    Redis["Redis 7<br/>Refresh session allowlist"]
-    RDS["AWS RDS<br/>MySQL 8.4 · Flyway schema"]
-    Volume["Docker volume<br/>Local uploads"]
+    Vercel["Vercel (서울)<br/>Next.js App Router + BFF"]
+    Nginx["EC2 Nginx<br/>TLS · blue/green"]
+    BE["Spring Boot<br/>blue / green"]
+    Redis["Redis<br/>로그인 세션 · 접속 상태"]
+    MQ["RabbitMQ<br/>채팅 전달"]
+    RDS[("RDS PostgreSQL 17")]
+    S3[("S3 + CloudFront")]
     Kakao["Kakao OAuth2"]
 
-    Browser -->|"HTTPS UI / BFF"| Vercel
-    Browser -->|"WSS chat"| Nginx
+    Browser -->|"화면 · BFF"| Vercel
+    Browser -->|"WSS 채팅"| Nginx
+    Browser -->|"파일"| S3
     Vercel -->|"HTTPS API"| Nginx
-    Vercel -->|"OAuth authorize start"| Kakao
-    Kakao -->|"OAuth callback"| Vercel
+    Vercel -->|"로그인"| Kakao
     Nginx --> BE
-    BE --> RDS
-    BE --> Redis
-    BE --> Volume
+    BE --> RDS & Redis & MQ & S3
 ```
 
-상세 다이어그램과 Figma로 옮길 때의 레이어 기준은 [시스템 아키텍처 문서](docs/system-architecture.md)에 정리했습니다. 포트폴리오용 [Figma 시스템 아키텍처](https://www.figma.com/design/zMipjdKveCpZY3HqIDYaQx/Pokade-%25EB%2590%259C%25ED%2591%259C---%25EC%258A%AC%25EB%259D%25BC%25EC%259D%B4%25EB%2593%259C-%25EC%2586%258C%25EC%258A%A4?node-id=74-3&p=f)는 별도 페이지에 추가했으며, 저장소의 Mermaid 문서를 구조의 기준으로 유지합니다.
-
-> 현재 RDS는 운영 중인 관리형 MySQL입니다. 채팅은 단일 BE 인스턴스의 인메모리 Simple Broker를 사용합니다. 따라서 Blue/Green과 다중 인스턴스는 외부 STOMP broker relay와 공유 presence 설계가 선행되어야 하며, 현재 운영 구성으로 표현하지 않습니다.
-
-Page 1에 복사해 둔 [Attacca 운영 아키텍처 프레임](https://www.figma.com/design/zMipjdKveCpZY3HqIDYaQx?node-id=77-2&p=f)은 현재 운영 구성에 맞게 갱신했습니다. 기존 별도 Figma 페이지는 레이어 검토용 보조 산출물로 유지합니다.
+> 새 구성의 코드와 설정을 만들고 시험한 상태이며, AWS에는 아직 만들지 않았습니다. 요청 흐름과 한계는 [시스템 아키텍처 문서](docs/system-architecture.md), 절차는 [배포 문서](docs/DEPLOY.md)에 있습니다.
 
 ## ERD
 
-Flyway V1~V9를 기준으로 현재 테이블, 물리 FK, 논리적 도메인 협력 관계를 정리한 [ERD 문서](docs/ERD.md)를 제공합니다.
+Flyway V1~V17을 기준으로 현재 테이블, 물리 FK, 논리적 도메인 협력 관계를 정리한 [ERD 문서](docs/ERD.md)를 제공합니다.
 
 ## 도메인 및 설계 원칙
 
-### 도메인 7개
+### 도메인 11개
 
 | 도메인 | 책임 |
 |---|---|
@@ -192,6 +187,10 @@ Flyway V1~V9를 기준으로 현재 테이블, 물리 FK, 논리적 도메인 �
 | RECRUITMENT | 구인 공고 + 지원 상태머신 |
 | CHAT | 1:1 / 그룹 실시간 채팅 |
 | NOTICE | 운영자 공지·소식·일정 (홈 캐러셀·달력의 원천) |
+| NOTIFICATION | 사이트 안 알림과 중요한 알림의 이메일 발송 |
+| REPORT | 공연 신고와 관리자의 숨김 처리 |
+| FOLLOW | 회원 팔로우와 팔로잉 피드 |
+| BLOCK | 회원 차단 |
 
 도메인끼리는 **엔티티를 직접 참조하지 않고 서비스 계층으로만 협력**합니다.
 예를 들어 게시글은 작성자를 원시 `authorId`(Long)로만 들고 있고, 닉네임·인증뱃지는 읽는 시점에
@@ -230,15 +229,15 @@ DTO를 공유하지 않는 이유는 단순합니다. 하나를 공유하면 나
 
 - JDK 21 (⚠️ Gradle 8.11.1은 JDK 25에서 Kotlin DSL 컴파일에 실패합니다. `JAVA_HOME`을 21로 맞추세요)
 - Node.js 20+
-- Docker (MySQL 용)
+- Docker (PostgreSQL·Redis·RabbitMQ·SeaweedFS·Mailpit과 백엔드 테스트 용)
 
-### 1. 데이터베이스
+### 1. 함께 쓰는 서비스
 
 ```bash
 docker compose up -d
 ```
 
-MySQL 8.4가 `3306`에 뜹니다(DB `attacca`).
+PostgreSQL 17(`5432`), Redis, RabbitMQ, S3 역할을 하는 SeaweedFS(`8333`)가 뜹니다. 가입 확인 코드 같은 메일은 실제로 나가지 않고 Mailpit이 받습니다. `http://localhost:8025`에서 볼 수 있습니다.
 
 ### 2. 백엔드
 
@@ -270,11 +269,11 @@ cd FE && npm install && npm run dev
 ## 테스트
 
 ```bash
-cd BE && ./gradlew test     # 373개
-cd FE && npm test           # 353개
+cd BE && ./gradlew test
+cd FE && npm test
 ```
 
-백엔드 테스트는 H2 `test` 프로파일에서 돕니다(`@SpringBootTest`에는 `@ActiveProfiles("test")` 필수).
+백엔드 테스트는 Testcontainers가 띄운 PostgreSQL·Redis·RabbitMQ·SeaweedFS에서 돕니다. Docker가 켜져 있어야 합니다.
 프론트엔드는 Vitest + Testing Library.
 
 테스트는 "동작한다"보다 **"이 규칙이 지켜지는가"**를 겨냥합니다. 예를 들어 공개 조회 테스트는
@@ -284,16 +283,13 @@ cd FE && npm test           # 353개
 
 ## 현재 상태
 
-BE 7개 도메인과 FE 전 화면이 동작하고, 운영 경로(`attacca.site` / `api.attacca.site`)에서
-카카오 로그인, 세션 유지, 보호 경로, 채팅 연결을 브라우저로 검증했습니다.
-현재 운영 경계와 검증 근거는 `docs/ops/inventory/2026-09-21-production-state.md`를 기준으로 합니다.
+백엔드 11개 도메인과 화면이 로컬에서 동작합니다. 새 AWS 환경은 코드와 설정까지 만들었고 아직 배포하지 않았습니다.
 
 알려진 제약:
 
-- **채팅은 단일 BE 인스턴스에서만 정확합니다.** STOMP와 presence가 인메모리이므로,
-  다중 인스턴스나 Blue/Green은 외부 STOMP broker relay와 공유 presence 설계가 선행돼야 합니다.
-- 운영 스키마는 Flyway와 `ddl-auto: validate`를 사용합니다.
-- S3 구현은 있으나 운영 자격증명과 기동 검증을 마치지 않았습니다. 현재 업로드는 EC2 로컬 볼륨에 저장됩니다.
+- 앱 서버와 DB가 한 대씩입니다. 블루/그린은 배포 중의 중단만 막습니다.
+- 메일 서버를 설정하지 않으면 자체 가입과 비밀번호 재설정을 쓸 수 없습니다.
+- 약관과 개인정보처리방침은 법률 확인을 받지 않은 초안입니다.
 
 ---
 
@@ -310,4 +306,4 @@ BE 7개 도메인과 FE 전 화면이 동작하고, 운영 경로(`attacca.site`
 | `docs/TIL/` | 학습 기록 |
 | `docs/portfolio/attacca-agent-harness.md` | 에이전트 코딩 하네스, 검증 게이트, 실제 적용 사례 |
 | `docs/ERD.md` | Flyway 기준 현재 데이터베이스 테이블과 관계 |
-| `docs/system-architecture.md` | 현재 운영 시스템 흐름과 Figma 표현 기준 |
+| `docs/system-architecture.md` | 시스템 구성과 요청 흐름 |

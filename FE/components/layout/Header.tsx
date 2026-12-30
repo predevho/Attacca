@@ -1,11 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { getBff, postBff } from '@/lib/api';
+import { clearOutboxes } from '@/lib/chat/outbox';
+import { likeStore } from '@/lib/feed/likeStore';
+import { announcedMember, announceMember, onMemberChange } from '@/lib/auth/memberTabs';
 import { NAV_ITEMS, isActive, shouldShowHeader } from '@/lib/layout/header';
+import { reloadPage } from '@/lib/reloadPage';
 import type { Me } from '@/lib/feed/types';
+import { AccountMenu } from '@/components/layout/AccountMenu';
+import { NotificationBell } from '@/components/notification/NotificationBell';
 import { ThemeControl } from '@/components/theme/ThemeControl';
 
 /** 신원 상태: undefined=아직 모름, null=비로그인, Me=로그인. */
@@ -25,34 +31,69 @@ export function Header() {
   const pathname = usePathname();
   const visible = shouldShowHeader(pathname);
   const [me, setMe] = useState<Identity>(undefined);
-  const [menuOpen, setMenuOpen] = useState(false);
+  // 종이 로그인이 끝났거나 계정이 바뀐 것을 알아채면 올려서 신원을 다시 읽는다.
+  const [recheck, setRecheck] = useState(0);
+  const recheckMe = useCallback(() => setRecheck((n) => n + 1), []);
+  // 이 탭이 알고 있는 회원. 다른 탭의 알림과 바로 비교하도록 응답을 받은 자리에서 함께 바꾼다.
+  const myIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     // 헤더가 보이는 공개/로그인 화면에서 신원 상태를 확인한다.
     if (!visible) return;
     let cancelled = false;
+    // 서버 오류는 로그아웃이 아니다. 이미 로그인한 것을 알고 있으면 그대로 두고, 처음이면 비로그인으로 본다.
+    const keepKnown = () => setMe((known) => known ?? null);
     // 네트워크 레벨 reject까지 삼킨다. 헤더 때문에 페이지 전체가 죽으면 안 된다.
     getBff<Me>('/api/bff/me/identity')
-      .then((res) => { if (!cancelled) setMe(res.ok ? (res.data as Me) : null); })
-      .catch(() => { if (!cancelled) setMe(null); });
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok) {
+          const member = res.data as Me;
+          setMe(member);
+          myIdRef.current = member.id;
+          likeStore.belongsTo(member.id);
+          announceMember(member.id);
+        }
+        else if (res.status === 401) { setMe(null); myIdRef.current = null; likeStore.clear(); announceMember(null); }
+        else keepKnown();
+      })
+      .catch(() => { if (!cancelled) keepKnown(); });
     return () => { cancelled = true; };
-  }, [visible, pathname]);
+  }, [visible, pathname, recheck]);
 
+  // 다른 탭에서 로그아웃하거나 다른 회원으로 로그인하면 쿠키가 함께 바뀐다.
+  // 앞 회원의 대화와 글이 남거나 새 회원의 것과 섞이지 않게 화면 전체를 다시 불러온다.
   useEffect(() => {
-    if (!menuOpen) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setMenuOpen(false);
-    }
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen]);
+    const check = (id: number | null) => {
+      if (myIdRef.current === null || id === myIdRef.current) return;
+      myIdRef.current = null; // 한 번만 다시 불러온다
+      likeStore.clear();
+      reloadPage();
+    };
+    // 멈춰 있던 탭은 알림을 놓칠 수 있어 돌아왔을 때도 비교한다. 값이 없으면 저장소를 못 쓰는 것일 수 있어 넘어간다.
+    const checkOnReturn = () => {
+      const id = document.visibilityState === 'visible' ? announcedMember() : null;
+      if (id !== null) check(id);
+    };
+    const stop = onMemberChange(check);
+    document.addEventListener('visibilitychange', checkOnReturn);
+    window.addEventListener('pageshow', checkOnReturn);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', checkOnReturn);
+      window.removeEventListener('pageshow', checkOnReturn);
+    };
+  }, []);
 
   async function onLogout() {
+    myIdRef.current = null;
+    announceMember(null);
+    clearOutboxes();
+    likeStore.clear(); // 기다리던 좋아요가 다음에 로그인한 계정으로 나가지 않게 한다
     const result = await postBff('/api/bff/logout');
     if (!result.ok) {
       window.alert(result.message ?? '서버 세션 철회를 확인하지 못했습니다.');
     }
-    setMenuOpen(false);
     setMe(null);
     router.replace('/login');
     router.refresh();
@@ -60,80 +101,40 @@ export function Header() {
 
   if (!visible) return null;
 
-  const navLinks = NAV_ITEMS.map((item) => {
-    const active = isActive(pathname, item.href);
-    return (
-      <li key={item.href}>
-        <Link
-          href={item.href}
-          aria-current={active ? 'page' : undefined}
-          onClick={() => setMenuOpen(false)}
-          className={active ? 'border-b-2 border-current pb-0.5 font-semibold' : 'opacity-80'}
-        >
-          {item.label}
-        </Link>
-      </li>
-    );
-  });
-
-  const accountLinks = me === null ? (
-    <>
-      <Link href="/login" onClick={() => setMenuOpen(false)} className="opacity-80">로그인</Link>
-      <Link href="/signup" onClick={() => setMenuOpen(false)} className="rounded bg-brand px-2.5 py-1 font-semibold text-on-brand">
-        회원가입
-      </Link>
-    </>
-  ) : me ? (
-    <>
-      <Link href="/profile" onClick={() => setMenuOpen(false)} className="inline-flex items-center gap-1.5 font-semibold">
-        {me.nickname}
-        {me.verified && <span className="rounded-full bg-surface-muted px-1.5 py-0.5 text-xs font-semibold text-brand-strong">인증</span>}
-      </Link>
-      {me.role === 'ADMIN' && (
-        <Link
-          href="/admin"
-          aria-current={isActive(pathname, '/admin') ? 'page' : undefined}
-          onClick={() => setMenuOpen(false)}
-          className={isActive(pathname, '/admin')
-            ? 'rounded border border-brand-strong bg-surface-muted px-2.5 py-1 font-semibold text-brand-strong shadow-sm'
-            : 'rounded border border-line px-2.5 py-1 font-semibold transition-colors hover:bg-on-header/10'}
-        >
-          관리
-        </Link>
-      )}
-      <button type="button" onClick={onLogout}
-        className="text-left opacity-80 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">로그아웃</button>
-    </>
-  ) : null;
-
   return (
-    <header className="border-b border-line bg-header text-on-header">
-      <nav className="mx-auto max-w-5xl px-4 py-3">
-        <div className="flex min-h-8 items-center gap-4">
-        <Link href="/" className="text-lg font-bold tracking-tight">Attacca</Link>
-        <ul className="hidden items-center gap-4 text-sm md:flex">{navLinks}</ul>
+    <header className="bg-header text-on-header">
+      <div className="mx-auto flex h-14 max-w-5xl items-center gap-6 px-4">
+        <Link href="/" className="text-xl font-bold tracking-tight">Attacca</Link>
+        {/* 모바일에서는 하단 탭(TabBar)이 이 메뉴를 대신한다. */}
+        <nav aria-label="주요 메뉴" className="hidden md:block">
+          <ul className="flex items-center gap-5 text-[15px]">
+            {NAV_ITEMS.map((item) => {
+              const active = isActive(pathname, item.href);
+              return (
+                <li key={item.href}>
+                  <Link href={item.href} aria-current={active ? 'page' : undefined}
+                    className={`inline-flex min-h-11 items-center ${active ? 'font-bold' : 'text-ink-muted hover:text-ink'}`}>
+                    {item.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
 
-        <div className="ml-auto flex items-center gap-3 text-sm">
-          <ThemeControl />
-          <div className="hidden items-center gap-3 md:flex">{accountLinks}</div>
-          <button
-            type="button"
-            aria-label={menuOpen ? '메뉴 닫기' : '메뉴 열기'}
-            aria-expanded={menuOpen}
-            aria-controls="mobile-navigation"
-            onClick={() => setMenuOpen((open) => !open)}
-            className="inline-flex size-8 items-center justify-center rounded border border-line text-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus md:hidden"
-          >
-            <span aria-hidden="true">{menuOpen ? '×' : '☰'}</span>
-          </button>
+        <div className="ml-auto flex items-center gap-1 text-sm">
+          {me === null && (
+            <>
+              <ThemeControl />
+              <Link href="/login" className="inline-flex min-h-11 items-center px-2">로그인</Link>
+              <Link href="/signup" className="inline-flex min-h-9 items-center rounded-lg bg-ink px-3 font-semibold text-paper">회원가입</Link>
+            </>
+          )}
+          {/* 화면을 옮기면 key가 바뀌어 메뉴가 닫힌 상태로 다시 시작한다. */}
+          {me && <NotificationBell account={me.id} pathname={pathname} onEnded={recheckMe} />}
+          {me && <AccountMenu key={pathname} me={me} pathname={pathname} onLogout={onLogout} />}
         </div>
-        </div>
-
-        <div id="mobile-navigation" hidden={!menuOpen} className="mt-3 border-t border-line pt-3 md:hidden">
-          <ul className="grid gap-3 text-sm">{navLinks}</ul>
-          {me !== undefined && <div className="mt-3 flex flex-wrap gap-3 border-t border-line pt-3 text-sm">{accountLinks}</div>}
-        </div>
-      </nav>
+      </div>
     </header>
   );
 }

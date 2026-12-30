@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.dto.request.LoginRequest;
 import com.back.domain.member.dto.request.SignupRequest;
+import com.back.support.TestMail;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,9 @@ class MemberAuthControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
+    private TestMail mail;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     private String json(Object o) throws Exception {
@@ -36,7 +40,7 @@ class MemberAuthControllerTest {
     void signup_returns200WithMemberData() throws Exception {
         mockMvc.perform(post("/api/auth/signup")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new SignupRequest("newbie01", "raw-password", "new@attacca.com", "새회원", true, true))))
+                        .content(json(new SignupRequest("newbie01", "raw-password", mail.signupTicket("new@attacca.com"), "새회원", true, true))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.loginId").value("newbie01"))
@@ -47,10 +51,10 @@ class MemberAuthControllerTest {
     @Test
     void signup_duplicateLoginId_returns409() throws Exception {
         mockMvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new SignupRequest("duplicate", "raw-password", "a@attacca.com", "닉A", true, true))))
+                        .content(json(new SignupRequest("duplicate", "raw-password", mail.signupTicket("a@attacca.com"), "닉A", true, true))))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new SignupRequest("duplicate", "raw-password", "b@attacca.com", "닉B", true, true))))
+                        .content(json(new SignupRequest("duplicate", "raw-password", mail.signupTicket("b@attacca.com"), "닉B", true, true))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.resultCode").value("409-03"));
     }
@@ -58,7 +62,7 @@ class MemberAuthControllerTest {
     @Test
     void login_validCredentials_returns200WithTokens() throws Exception {
         mockMvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new SignupRequest("loginuser", "raw-password", "login@attacca.com", "로그인유저", true, true))))
+                        .content(json(new SignupRequest("loginuser", "raw-password", mail.signupTicket("login@attacca.com"), "로그인유저", true, true))))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json(new LoginRequest("loginuser", "raw-password"))))
@@ -70,7 +74,7 @@ class MemberAuthControllerTest {
     @Test
     void login_wrongPassword_returns401() throws Exception {
         mockMvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new SignupRequest("pwuser01", "correct-password", "pw@attacca.com", "비번유저", true, true))))
+                        .content(json(new SignupRequest("pwuser01", "correct-password", mail.signupTicket("pw@attacca.com"), "비번유저", true, true))))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json(new LoginRequest("pwuser", "wrong-password"))))

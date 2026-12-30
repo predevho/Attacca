@@ -3,5 +3,5 @@ import type { AidParams } from '@/lib/server/routeParams';
 
 export async function POST(_request: Request, { params }: AidParams) {
   const { aid } = await params;
-  return proxyAuthed(`/api/recruitments/applications/${aid}/accept`, { method: 'POST' });
+  return proxyAuthed(`/api/v1/recruitments/applications/${aid}/accept`, { method: 'POST' });
 }

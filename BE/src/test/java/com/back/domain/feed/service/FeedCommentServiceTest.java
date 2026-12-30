@@ -2,21 +2,25 @@ package com.back.domain.feed.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.back.domain.feed.dto.response.CommentResponse;
 import com.back.domain.feed.dto.request.CreateCommentRequest;
-import com.back.domain.feed.dto.CursorPage;
+import com.back.global.common.CursorPage;
 import com.back.domain.feed.entity.Post;
 import com.back.domain.feed.repository.CommentLikeRepository;
 import com.back.domain.feed.repository.CommentRepository;
 import com.back.domain.feed.repository.PostRepository;
 import com.back.domain.member.entity.Member;
+import com.back.domain.member.repository.MemberProfileRepository;
 import com.back.domain.member.repository.MemberRepository;
 import com.back.domain.member.service.MemberQueryService;
 import com.back.domain.verifiedperformer.repository.VerificationApplicationRepository;
 import com.back.domain.verifiedperformer.service.VerifiedPerformerService;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
+import com.back.global.storage.FileService;
+import com.back.support.TestVerification;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +33,7 @@ class FeedCommentServiceTest {
     @Autowired CommentRepository commentRepository;
     @Autowired CommentLikeRepository commentLikeRepository;
     @Autowired MemberRepository memberRepository;
+    @Autowired MemberProfileRepository memberProfileRepository;
     @Autowired VerificationApplicationRepository verificationApplicationRepository;
 
     private FeedCommentService service;
@@ -37,8 +42,9 @@ class FeedCommentServiceTest {
 
     @BeforeEach
     void setUp() {
-        VerifiedPerformerService vps = new VerifiedPerformerService(verificationApplicationRepository);
-        MemberQueryService memberQueryService = new MemberQueryService(memberRepository, vps);
+        VerifiedPerformerService vps = TestVerification.service(verificationApplicationRepository, memberRepository);
+        MemberQueryService memberQueryService = new MemberQueryService(memberRepository, memberProfileRepository,
+                vps, mock(FileService.class));
         service = new FeedCommentService(postRepository, commentRepository, commentLikeRepository,
                 memberQueryService);
         Member member = memberRepository.save(Member.createLocal("c", "pw", "c@x.com", "댓쓴이"));
@@ -75,12 +81,12 @@ class FeedCommentServiceTest {
         CommentResponse c2 = service.createComment(memberId, postId, new CreateCommentRequest("2"));
         CommentResponse c3 = service.createComment(memberId, postId, new CreateCommentRequest("3"));
 
-        CursorPage<CommentResponse> firstPage = service.getComments(memberId, postId, null, 2);
+        CursorPage<CommentResponse, Long> firstPage = service.getComments(memberId, postId, null, 2);
         assertThat(firstPage.items()).extracting(CommentResponse::id)
                 .containsExactly(c1.id(), c2.id());
         assertThat(firstPage.nextCursor()).isEqualTo(c2.id());
 
-        CursorPage<CommentResponse> secondPage =
+        CursorPage<CommentResponse, Long> secondPage =
                 service.getComments(memberId, postId, firstPage.nextCursor(), 2);
         assertThat(secondPage.items()).extracting(CommentResponse::id).containsExactly(c3.id());
         assertThat(secondPage.nextCursor()).isNull();

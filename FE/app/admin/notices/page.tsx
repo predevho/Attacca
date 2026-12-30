@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getBff, postBff, putBff, deleteBff } from '@/lib/api';
 import { NoticeForm } from '@/components/notice/NoticeForm';
+import { useRequireMe } from '@/lib/auth/useRequireMe';
+import { LoadFailed } from '@/components/ui/LoadFailed';
 import { AdminPageFrame } from '@/components/admin/AdminPageFrame';
 import { EMPTY_NOTICE_FORM, toFormValues, toNoticeRequest } from '@/lib/notice/logic';
 import { noticeLabel, formatDateTime } from '@/lib/home/logic';
-import type { Me } from '@/lib/feed/types';
 import type { AdminNotice, NoticeFormValues, SpringPage } from '@/lib/notice/types';
 
 type Mode = { kind: 'list' } | { kind: 'new' } | { kind: 'edit'; notice: AdminNotice };
@@ -16,33 +17,40 @@ type Mode = { kind: 'list' } | { kind: 'new' } | { kind: 'edit'; notice: AdminNo
  * 어드민 공지 관리.
  *
  * <p>BE는 처음부터 CRUD가 있었는데 화면이 없어 **공지를 올릴 방법이 없었다**(2026-09-09 발견).
- * 홈 캐러셀과 달력이 공지를 원천으로 쓰므로, 이 화면이 없으면 홈이 채워지지 않는다.
+ * 홈의 고정 공지와 달력이 공지를 원천으로 쓰므로, 이 화면이 없으면 홈이 채워지지 않는다.
  */
 export default function AdminNoticesPage() {
   const router = useRouter();
+  const { me, failed: identityFailed } = useRequireMe();
   const [mode, setMode] = useState<Mode>({ kind: 'list' });
   const [notices, setNotices] = useState<AdminNotice[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const fetchNotices = useCallback(() => (
+    getBff<SpringPage<AdminNotice>>('/api/bff/admin/notices?page=0&size=50').then((r) => {
+      if (r.ok) setNotices((r.data as SpringPage<AdminNotice>).content);
+      else setError(r.message ?? '공지를 불러오지 못했습니다.');
+      setLoading(false);
+    })
+  ), []);
+
+  /** 등록·수정·삭제 뒤에 목록을 다시 불러온다. */
+  function load() {
     setLoading(true);
     setError(null);
-    const r = await getBff<SpringPage<AdminNotice>>('/api/bff/admin/notices?page=0&size=50');
-    if (r.ok) setNotices((r.data as SpringPage<AdminNotice>).content);
-    else setError(r.message ?? '공지를 불러오지 못했습니다.');
-    setLoading(false);
-  }, []);
+    return fetchNotices();
+  }
 
   // 어드민이 아니면 BE가 403을 준다. 화면에서도 먼저 걸러 빈 화면을 보여주지 않는다.
   useEffect(() => {
-    getBff<Me>('/api/bff/me/identity').then((r) => {
-      if (!r.ok) { router.push('/login'); return; }
-      if ((r.data as Me).role !== 'ADMIN') { router.push('/'); return; }
-      void load();
-    });
-  }, [router, load]);
+    if (!me) return;
+    if (me.role !== 'ADMIN') { router.push('/'); return; }
+    void fetchNotices();
+    // 신원이 확인됐을 때 한 번만 불러온다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me, fetchNotices]);
 
   async function create(values: NoticeFormValues) {
     setPending(true);
@@ -71,6 +79,7 @@ export default function AdminNoticesPage() {
     else setError(r.message ?? '삭제하지 못했습니다.');
   }
 
+  if (identityFailed) return <AdminPageFrame title="공지 관리"><div className="mt-6"><LoadFailed /></div></AdminPageFrame>;
   if (mode.kind === 'new' || mode.kind === 'edit') {
     const editing = mode.kind === 'edit' ? mode.notice : null;
     return (

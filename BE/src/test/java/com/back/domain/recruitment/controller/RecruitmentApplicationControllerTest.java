@@ -7,8 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestLogin;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,27 +28,31 @@ class RecruitmentApplicationControllerTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired MemberRepository memberRepository;
-    @Autowired JwtProvider jwtProvider;
+    @Autowired TestLogin testLogin;
 
     private String authorBearer;
     private String applicantBearer;
 
     private static final String POSTING_BODY = "{\"title\":\"첼로 구함\",\"description\":\"설명\","
-            + "\"instruments\":[\"CELLO\"],\"recruitCount\":1,\"deadline\":\"2026-12-01T19:30:00\"}";
-    private static final String APPLY_BODY = "{\"message\":\"첼로 지원합니다\"}";
+            + "\"parts\":[{\"instrument\":\"CELLO\",\"headcount\":1}],\"region\":\"11650\",\"payType\":\"PAID\",\"deadline\":\"%s\"}";
+    private static final String APPLY_BODY = "{\"instrument\":\"CELLO\",\"message\":\"첼로 지원합니다\"}";
+
+    private static String futureDateTime() {
+        return LocalDate.now().plusDays(7).atTime(19, 30).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    }
 
     @BeforeEach
     void setUp() {
         Member author = memberRepository.save(Member.createLocal("author", "pw", "a@x.com", "작성자"));
-        authorBearer = "Bearer " + jwtProvider.createAccessToken(author.getId(), Role.USER);
+        authorBearer = "Bearer " + testLogin.accessToken(author.getId());
         Member applicant = memberRepository.save(
                 Member.createLocal("app", "pw", "p@x.com", "지원자"));
-        applicantBearer = "Bearer " + jwtProvider.createAccessToken(applicant.getId(), Role.USER);
+        applicantBearer = "Bearer " + testLogin.accessToken(applicant.getId());
     }
 
     private String createPosting() throws Exception {
-        String json = mockMvc.perform(post("/api/recruitments").header("Authorization", authorBearer)
-                        .contentType(MediaType.APPLICATION_JSON).content(POSTING_BODY))
+        String json = mockMvc.perform(post("/api/v1/recruitments").header("Authorization", authorBearer)
+                        .contentType(MediaType.APPLICATION_JSON).content(POSTING_BODY.formatted(futureDateTime())))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         // author.id(중첩) 등 다른 "id" 필드와 섞이지 않도록 첫 번째 "id"(최상위 공고 id)만 지연 매칭한다.
@@ -55,7 +60,7 @@ class RecruitmentApplicationControllerTest {
     }
 
     private String apply(String postingId) throws Exception {
-        String json = mockMvc.perform(post("/api/recruitments/" + postingId + "/applications")
+        String json = mockMvc.perform(post("/api/v1/recruitments/" + postingId + "/applications")
                         .header("Authorization", applicantBearer)
                         .contentType(MediaType.APPLICATION_JSON).content(APPLY_BODY))
                 .andExpect(status().isOk())
@@ -67,7 +72,7 @@ class RecruitmentApplicationControllerTest {
     @Test
     void 지원하면_PENDING으로_생성된다() throws Exception {
         String postingId = createPosting();
-        mockMvc.perform(post("/api/recruitments/" + postingId + "/applications")
+        mockMvc.perform(post("/api/v1/recruitments/" + postingId + "/applications")
                         .header("Authorization", applicantBearer)
                         .contentType(MediaType.APPLICATION_JSON).content(APPLY_BODY))
                 .andExpect(status().isOk())
@@ -78,7 +83,7 @@ class RecruitmentApplicationControllerTest {
     @Test
     void 본인공고_지원은_409() throws Exception {
         String postingId = createPosting();
-        mockMvc.perform(post("/api/recruitments/" + postingId + "/applications")
+        mockMvc.perform(post("/api/v1/recruitments/" + postingId + "/applications")
                         .header("Authorization", authorBearer)
                         .contentType(MediaType.APPLICATION_JSON).content(APPLY_BODY))
                 .andExpect(status().isConflict())
@@ -90,12 +95,12 @@ class RecruitmentApplicationControllerTest {
         String postingId = createPosting();
         String applicationId = apply(postingId);
 
-        mockMvc.perform(get("/api/recruitments/" + postingId + "/applications")
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications")
                         .header("Authorization", authorBearer))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[0].message").value("첼로 지원합니다"));
+                .andExpect(jsonPath("$.data.items[0].message").value("첼로 지원합니다"));
 
-        mockMvc.perform(post("/api/recruitments/applications/" + applicationId + "/accept")
+        mockMvc.perform(post("/api/v1/recruitments/applications/" + applicationId + "/accept")
                         .header("Authorization", authorBearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("ACCEPTED"));
@@ -106,7 +111,7 @@ class RecruitmentApplicationControllerTest {
         String postingId = createPosting();
         String applicationId = apply(postingId);
 
-        mockMvc.perform(post("/api/recruitments/applications/" + applicationId + "/reject")
+        mockMvc.perform(post("/api/v1/recruitments/applications/" + applicationId + "/reject")
                         .header("Authorization", authorBearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("REJECTED"));
@@ -117,12 +122,12 @@ class RecruitmentApplicationControllerTest {
         String postingId = createPosting();
         String applicationId = apply(postingId);
 
-        mockMvc.perform(get("/api/recruitments/applications/me")
+        mockMvc.perform(get("/api/v1/recruitments/applications/me")
                         .header("Authorization", applicantBearer))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[0].status").value("PENDING"));
+                .andExpect(jsonPath("$.data.items[0].status").value("PENDING"));
 
-        mockMvc.perform(post("/api/recruitments/applications/" + applicationId + "/withdraw")
+        mockMvc.perform(post("/api/v1/recruitments/applications/" + applicationId + "/withdraw")
                         .header("Authorization", applicantBearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("WITHDRAWN"));
@@ -133,7 +138,7 @@ class RecruitmentApplicationControllerTest {
         String postingId = createPosting();
         apply(postingId);
 
-        mockMvc.perform(get("/api/recruitments/" + postingId + "/applications")
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications")
                         .header("Authorization", applicantBearer))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.resultCode").value("403-01"));
@@ -146,10 +151,10 @@ class RecruitmentApplicationControllerTest {
         String postingId = createPosting();
         apply(postingId);
 
-        mockMvc.perform(get("/api/recruitments/applications/me")
+        mockMvc.perform(get("/api/v1/recruitments/applications/me")
                         .header("Authorization", applicantBearer))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[0].postingTitle").value("첼로 구함"));
+                .andExpect(jsonPath("$.data.items[0].postingTitle").value("첼로 구함"));
     }
 
     @Test
@@ -157,9 +162,61 @@ class RecruitmentApplicationControllerTest {
         String postingId = createPosting();
         apply(postingId);
 
-        mockMvc.perform(get("/api/recruitments/" + postingId + "/applications")
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications")
                         .header("Authorization", authorBearer))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[0].postingTitle").value("첼로 구함"));
+                .andExpect(jsonPath("$.data.items[0].postingTitle").value("첼로 구함"));
+    }
+
+    @Test
+    void 이_공고에_낸_내_지원을_조회한다() throws Exception {
+        String postingId = createPosting();
+        String applicationId = apply(postingId);
+
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications/me")
+                        .header("Authorization", applicantBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(Long.parseLong(applicationId)))
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+    }
+
+    @Test
+    void 지원한_적이_없으면_남의_지원이_있어도_null이다() throws Exception {
+        String postingId = createPosting();
+        apply(postingId);
+        Member other = memberRepository.save(Member.createLocal("other", "pw", "o@x.com", "다른회원"));
+
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications/me")
+                        .header("Authorization", "Bearer "
+                                + testLogin.accessToken(other.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
+
+    @Test
+    void 거절된_뒤_다시_지원하면_새_지원이_조회된다() throws Exception {
+        String postingId = createPosting();
+        String first = apply(postingId);
+        mockMvc.perform(post("/api/v1/recruitments/applications/" + first + "/reject")
+                .header("Authorization", authorBearer)).andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications/me")
+                        .header("Authorization", applicantBearer))
+                .andExpect(jsonPath("$.data.status").value("REJECTED"));
+
+        String second = apply(postingId);
+        mockMvc.perform(get("/api/v1/recruitments/" + postingId + "/applications/me")
+                        .header("Authorization", applicantBearer))
+                .andExpect(jsonPath("$.data.id").value(Long.parseLong(second)))
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+    }
+
+    @Test
+    void 없는_공고의_내_지원은_404이고_비로그인은_401이다() throws Exception {
+        mockMvc.perform(get("/api/v1/recruitments/999999/applications/me")
+                        .header("Authorization", applicantBearer))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/recruitments/" + createPosting() + "/applications/me"))
+                .andExpect(status().isUnauthorized());
     }
 }

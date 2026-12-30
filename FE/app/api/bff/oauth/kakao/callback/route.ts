@@ -1,41 +1,27 @@
 import { cookies } from 'next/headers';
-import { verifyState, clearState, readNext, clearNext } from '@/lib/server/oauthState';
-import { exchangeCode } from '@/lib/server/kakao';
-import { setAccessCookie, setAuthCookies } from '@/lib/server/cookies';
+import { authHref } from '@/lib/auth/authHref';
+import { clearNext, clearState, issueCode, readNext, verifyState } from '@/lib/server/oauthState';
 import { redirectTo } from '@/lib/server/redirect';
 
+/**
+ * 카카오에서 돌아오는 곳. 요청을 확인하고 code를 맡긴 뒤 로그인을 마칠 화면으로 보낸다.
+ * 여기서 바로 로그인 쿠키를 심으면 다른 탭에서 늦게 온 재발급 응답이 덮어쓸 수 있다.
+ */
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const store = await cookies();
-
-  const kakaoError = url.searchParams.get('error');
   const code = url.searchParams.get('code');
-  const urlState = url.searchParams.get('state');
+  const cancelled = url.searchParams.has('error');
+  const next = readNext(store);
 
-  const stateOk = verifyState(store, urlState);
-  const next = url.searchParams.get('next') ?? readNext(store);
-  // state와 원래 목적지는 어느 경로로 끝나든 한 번만 쓴다.
-  clearState(store);
-  clearNext(store);
-
-  if (kakaoError) return redirectTo('/login?error=kakao_cancelled');
-  if (!stateOk) return redirectTo('/login?error=state');
-  if (!code) return redirectTo('/login?error=oauth');
-
-  const res = await exchangeCode(code, process.env.KAKAO_REDIRECT_URI ?? '');
-  if (!res.ok) {
-    return redirectTo('/login?error=oauth');
+  // 맞지 않는 state는 다른 탭에서 새로 시작한 로그인의 것이므로 남겨 둔다.
+  const stateOk = verifyState(store, url.searchParams.get('state'));
+  if (stateOk) clearState(store);
+  if (stateOk && code && !cancelled) {
+    issueCode(store, code);
+    return redirectTo('/login/kakao');
   }
 
-  const { accessToken, refreshSession, isNewMember, onboardingTicket } = res.data as {
-    accessToken?: string; refreshSession?: string; isNewMember?: boolean; onboardingTicket?: string;
-  };
-  const destination = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
-  if (isNewMember && onboardingTicket) {
-    setAccessCookie(store, onboardingTicket);
-    return redirectTo(`/signup/nickname?next=${encodeURIComponent(destination)}`);
-  }
-  if (!accessToken || !refreshSession) return redirectTo('/login?error=oauth');
-  setAuthCookies(store, accessToken, refreshSession);
-  return redirectTo(destination);
+  if (stateOk) clearNext(store);
+  return redirectTo(authHref('/login', next, { error: cancelled ? 'kakao_cancelled' : stateOk ? 'oauth' : 'state' }));
 }

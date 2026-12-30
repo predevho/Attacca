@@ -3,6 +3,9 @@ package com.back.domain.member.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.UUID;
+import com.back.support.TestFiles;
+import com.back.support.FakeFileStorage;
 import com.back.domain.member.dto.response.ProfileImageResponse;
 import com.back.domain.member.dto.response.ProfileResponse;
 import com.back.domain.member.dto.request.UpdateProfileRequest;
@@ -16,23 +19,16 @@ import com.back.domain.verifiedperformer.repository.VerificationApplicationRepos
 import com.back.domain.verifiedperformer.service.VerifiedPerformerService;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
-import com.back.global.storage.attachment.AttachmentFilePolicy;
+import com.back.global.storage.metadata.AttachmentState;
 import com.back.global.storage.metadata.FileMetadataRepository;
 import com.back.global.storage.FileService;
-import com.back.global.storage.adapter.FileStorage;
-import com.back.global.security.jwt.JwtProperties;
-import com.back.global.security.jwt.JwtProvider;
-import com.back.global.security.token.TokenIssuer;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
+import com.back.support.TestTokens;
+import com.back.support.TestVerification;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.mock.web.MockMultipartFile;
 
 // FileStorage 를 Fake 로 대체해 디스크/AWS 없이 서비스 로직을 검증한다(FileServiceTest 패턴).
 @DataJpaTest
@@ -49,22 +45,19 @@ class MemberProfileServiceTest {
     @Autowired
     private VerificationApplicationRepository verificationApplicationRepository;
 
-    private FakeFileStorage fileStorage;
+    @Autowired
+    private com.back.domain.verifiedperformer.repository.NicknameChangeRequestRepository nicknameChangeRequestRepository;
+
     private VerifiedPerformerService verifiedPerformerService;
     private MemberProfileService service;
 
     @BeforeEach
     void setUp() {
-        fileStorage = new FakeFileStorage();
-        FileService fileService = new FileService(fileStorage, fileMetadataRepository,
-                new AttachmentFilePolicy());
-        verifiedPerformerService = new VerifiedPerformerService(verificationApplicationRepository);
-        JwtProvider jwtProvider = new JwtProvider(new JwtProperties(
-                "test-secret-key-that-is-long-enough-for-hs256-0123456789", 1800000L, 1209600000L));
+        FileService fileService = new FileService(new FakeFileStorage(), fileMetadataRepository);
+        verifiedPerformerService = TestVerification.service(verificationApplicationRepository, memberRepository);
         service = new MemberProfileService(memberRepository, memberProfileRepository, fileService,
                 verifiedPerformerService, new MemberConsentService(memberConsentRepository),
-                new TokenIssuer(jwtProvider, new com.back.global.security.session.InMemoryRefreshSessionStore(
-                        java.time.Duration.ofDays(14))));
+                TestTokens.issuer(), TestVerification.nicknames(memberRepository, nicknameChangeRequestRepository));
     }
 
     private Member savedMember(String suffix) {
@@ -72,9 +65,9 @@ class MemberProfileServiceTest {
                 Member.createLocal("user" + suffix, "pw", suffix + "@attacca.com", "닉" + suffix));
     }
 
-    private MockMultipartFile pngFile() {
-        return new MockMultipartFile("file", "얼굴.png", "image/png",
-                "img-bytes".getBytes(StandardCharsets.UTF_8));
+    private Long uploaded(Member member, String name, String contentType) {
+        return fileMetadataRepository.save(TestFiles.temporary("files/" + UUID.randomUUID(), name, contentType,
+                10L, member.getId())).getId();
     }
 
     @Test
@@ -149,7 +142,7 @@ class MemberProfileServiceTest {
     void 소셜_가입_진행_회원은_닉네임과_필수_동의를_저장해야_완료된다() {
         Member member = memberRepository.save(Member.createSocial("social@attacca.com", "임시닉"));
 
-        service.updateNickname(member.getId(), new UpdateNicknameRequest("새닉네임", true, true));
+        service.completeOnboarding(member.getId(), new UpdateNicknameRequest("새닉네임", true, true), null);
 
         assertThat(member.isOnboardingComplete()).isTrue();
         assertThat(member.getNickname()).isEqualTo("새닉네임");
@@ -160,8 +153,8 @@ class MemberProfileServiceTest {
     void 소셜_가입_진행_회원은_동의_없이_완료할_수_없다() {
         Member member = memberRepository.save(Member.createSocial("social-no@attacca.com", "임시닉2"));
 
-        assertThatThrownBy(() -> service.updateNickname(member.getId(),
-                new UpdateNicknameRequest("새닉네임", false, true)))
+        assertThatThrownBy(() -> service.completeOnboarding(member.getId(),
+                new UpdateNicknameRequest("새닉네임", false, true), null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.CONSENT_REQUIRED);
@@ -172,30 +165,30 @@ class MemberProfileServiceTest {
     void 이미지를_업로드하면_key가_저장되고_url을_돌려준다() {
         Member member = savedMember("e");
 
-        ProfileImageResponse response = service.updateProfileImage(member.getId(), pngFile());
+        ProfileImageResponse response = service.updateProfileImage(member.getId(), uploaded(member, "얼굴.png", "image/png"));
 
         String savedKey = memberProfileRepository.findByMemberId(member.getId())
                 .orElseThrow().getProfileImageKey();
-        assertThat(savedKey).startsWith("profile/").endsWith(".png");
+        assertThat(savedKey).startsWith("files/");
         assertThat(response.profileImageUrl()).isEqualTo("http://fake/" + savedKey);
-        assertThat(fileStorage.stored).containsKey(savedKey);
-        assertThat(fileMetadataRepository.findByStorageKey(savedKey)).isPresent();
+        assertThat(fileMetadataRepository.findByStorageKey(savedKey).orElseThrow().getState())
+                .isEqualTo(AttachmentState.ATTACHED);
     }
 
     @Test
-    void 이미지_교체시_옛_파일과_메타데이터가_삭제된다() {
+    void 이미지를_바꾸면_옛_파일은_지울_것으로_표시만_한다() {
         Member member = savedMember("f");
-        service.updateProfileImage(member.getId(), pngFile());
+        service.updateProfileImage(member.getId(), uploaded(member, "얼굴.png", "image/png"));
         String oldKey = memberProfileRepository.findByMemberId(member.getId())
                 .orElseThrow().getProfileImageKey();
 
-        service.updateProfileImage(member.getId(), pngFile());
+        service.updateProfileImage(member.getId(), uploaded(member, "얼굴.png", "image/png"));
 
         String newKey = memberProfileRepository.findByMemberId(member.getId())
                 .orElseThrow().getProfileImageKey();
         assertThat(newKey).isNotEqualTo(oldKey);
-        assertThat(fileStorage.stored).doesNotContainKey(oldKey).containsKey(newKey);
-        assertThat(fileMetadataRepository.findByStorageKey(oldKey)).isEmpty();
+        assertThat(fileMetadataRepository.findByStorageKey(oldKey).orElseThrow().getState())
+                .isEqualTo(AttachmentState.DELETING);
     }
 
     @Test
@@ -211,7 +204,7 @@ class MemberProfileServiceTest {
     void 인증_승인된_회원의_프로필은_verified가_true다() {
         Member member = savedMember("v2");
         verifiedPerformerService.grant(
-                new com.back.domain.verifiedperformer.dto.request.GrantRequest(member.getId(), "직접지정"), 99L);
+                new com.back.domain.verifiedperformer.dto.request.GrantRequest(member.getId(), "직접지정", "공식 이메일로 확인"), 99L);
 
         ProfileResponse response = service.getMyProfile(member.getId());
 
@@ -223,7 +216,7 @@ class MemberProfileServiceTest {
         // 프로필 미생성(악기/소개 없음) 상태에서 어드민 직접지정만 있는 경우.
         Member member = savedMember("v3");
         verifiedPerformerService.grant(
-                new com.back.domain.verifiedperformer.dto.request.GrantRequest(member.getId(), "직접지정"), 99L);
+                new com.back.domain.verifiedperformer.dto.request.GrantRequest(member.getId(), "직접지정", "공식 이메일로 확인"), 99L);
 
         ProfileResponse response = service.getMyProfile(member.getId());
 
@@ -235,7 +228,7 @@ class MemberProfileServiceTest {
     void 수정_응답에도_인증_뱃지가_실린다() {
         Member member = savedMember("v4");
         verifiedPerformerService.grant(
-                new com.back.domain.verifiedperformer.dto.request.GrantRequest(member.getId(), "직접지정"), 99L);
+                new com.back.domain.verifiedperformer.dto.request.GrantRequest(member.getId(), "직접지정", "공식 이메일로 확인"), 99L);
 
         ProfileResponse response = service.updateMyProfile(member.getId(),
                 new UpdateProfileRequest(List.of(Instrument.PIANO), "소개"));
@@ -246,8 +239,7 @@ class MemberProfileServiceTest {
     @Test
     void 이미지가_아닌_파일은_거절한다() {
         Member member = savedMember("g");
-        MockMultipartFile pdf = new MockMultipartFile("file", "doc.pdf", "application/pdf",
-                "pdf".getBytes(StandardCharsets.UTF_8));
+        Long pdf = uploaded(member, "doc.pdf", "application/pdf");
 
         assertThatThrownBy(() -> service.updateProfileImage(member.getId(), pdf))
                 .isInstanceOf(BusinessException.class)
@@ -255,29 +247,15 @@ class MemberProfileServiceTest {
                 .isEqualTo(ErrorCode.INVALID_FILE);
     }
 
-    /** 디스크/AWS 없이 검증하기 위한 인메모리 저장소. */
-    static class FakeFileStorage implements FileStorage {
+    @Test
+    void 내_닉네임의_대소문자만_바꾸는_것은_중복이_아니다() {
+        Member member = memberRepository.save(Member.createLocal("kimuser", "pw", "kim@attacca.com", "Kim"));
+        memberRepository.save(Member.createLocal("leeuser", "pw", "lee@attacca.com", "Lee"));
 
-        final Map<String, byte[]> stored = new HashMap<>();
-
-        @Override
-        public String upload(String key, InputStream content, long size, String contentType) {
-            try {
-                stored.put(key, content.readAllBytes());
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-            return key;
-        }
-
-        @Override
-        public void delete(String key) {
-            stored.remove(key);
-        }
-
-        @Override
-        public String getUrl(String key) {
-            return "http://fake/" + key;
-        }
+        assertThat(service.updateNickname(member.getId(), new UpdateNicknameRequest("kim", true, true)).nickname())
+                .isEqualTo("kim");
+        assertThatThrownBy(() -> service.updateNickname(member.getId(),
+                new UpdateNicknameRequest("LEE", true, true)))
+                .extracting("errorCode").isEqualTo(ErrorCode.NICKNAME_ALREADY_EXISTS);
     }
 }

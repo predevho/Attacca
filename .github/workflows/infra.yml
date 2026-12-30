@@ -1,0 +1,129 @@
+name: 인프라
+
+# Terraform을 검사하고(누구의 PR이든), main에 들어오면 변경 계획을 세워 승인받은 뒤 적용한다.
+#
+# 저장소와 이 기록은 공개다. 계획의 내용은 비공개 S3에만 두고 여기에는 개수만 남긴다.
+# 승인하기 전에 아래 명령으로 내용을 확인한다(주소는 plan 단계가 알려 준다).
+#   aws s3 cp s3://<상태 버킷>/plans/<실행 번호>/plan.txt -
+
+on:
+  pull_request:
+    paths: ['infra/**', '.github/workflows/infra.yml']
+  push:
+    branches: [main]
+    paths: ['infra/**', '.github/workflows/infra.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: {terraform_version: '~1.15.0', terraform_wrapper: false}
+      - run: terraform fmt -check -recursive infra
+      - run: |
+          for directory in infra/bootstrap infra/production; do
+            terraform -chdir="$directory" init -backend=false
+            terraform -chdir="$directory" validate
+          done
+      - run: terraform -chdir=infra/production test
+
+  plan:
+    needs: check
+    # AWS를 준비하고 저장소 Variables에 INFRA_ENABLED=true를 넣기 전에는 돌지 않는다.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.INFRA_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+      sha256: ${{ steps.plan.outputs.sha256 }}
+    env: &terraform-variables
+      STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      TF_VAR_files_bucket_name: ${{ secrets.FILES_BUCKET_NAME }}
+      TF_VAR_repository_url: ${{ github.server_url }}/${{ github.repository }}
+      TF_VAR_admin_cidrs: ${{ secrets.ADMIN_CIDRS || '[]' }}
+      TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUBLIC_KEY }}
+      TF_VAR_app_instance_type: ${{ vars.APP_INSTANCE_TYPE || 't3.small' }}
+    defaults: &in-production
+      run:
+        shell: bash # 파이프의 앞쪽이 실패해도 멈춘다
+        working-directory: infra/production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: {terraform_version: '~1.15.0', terraform_wrapper: false}
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      - run: terraform init -backend-config="bucket=$STATE_BUCKET" > /dev/null
+      - id: plan
+        # plan 역할은 상태를 잠글 권한이 없다. 그사이 상태가 바뀌면 apply가 이 계획을 거절한다.
+        run: |
+          destination=s3://$STATE_BUCKET/plans/$GITHUB_RUN_ID
+          if ! terraform plan -lock=false -out=tfplan > plan.log 2>&1; then
+            aws s3 cp --quiet plan.log "$destination/error.txt"
+            echo "계획을 세우지 못했다. 내용: plans/$GITHUB_RUN_ID/error.txt"
+            exit 1
+          fi
+          terraform show -no-color tfplan > plan.txt
+          aws s3 cp --quiet tfplan "$destination/tfplan"
+          aws s3 cp --quiet plan.txt "$destination/plan.txt"
+
+          summary=$(terraform show -json tfplan | jq -r '
+            [.resource_changes[]?.change.actions | select(. != ["no-op"] and . != ["read"]) | join("+")]
+            | group_by(.) | map("\(.[0]): \(length)") | join(", ")')
+          echo "변경: ${summary:-없음}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "내용: plans/$GITHUB_RUN_ID/plan.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          terraform show -json tfplan | jq -r '"changes=\(.applyable)"' >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum tfplan | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-latest
+    # 승인자가 plan.txt를 확인하고 승인해야 시작한다. 이 환경에서만 변경 권한을 받는다.
+    environment: infra
+    concurrency:
+      group: infra-apply
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env: *terraform-variables
+    defaults: *in-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: {terraform_version: '~1.15.0', terraform_wrapper: false}
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      - run: terraform init -backend-config="bucket=$STATE_BUCKET" > /dev/null
+      - name: 승인받은 계획 그대로 적용
+        env:
+          PLANNED_SHA256: ${{ needs.plan.outputs.sha256 }}
+        run: |
+          stored=s3://$STATE_BUCKET/plans/$GITHUB_RUN_ID
+          aws s3 cp --quiet "$stored/tfplan" tfplan
+          echo "$PLANNED_SHA256  tfplan" | sha256sum --check --quiet
+
+          result=0
+          terraform apply tfplan > apply.log 2>&1 || result=$?
+          aws s3 cp --quiet apply.log "$stored/apply.txt"
+          grep -E '^(Apply complete|Error:)' apply.log | cut -d: -f1 || true
+          echo "내용: plans/$GITHUB_RUN_ID/apply.txt"
+          exit "$result"

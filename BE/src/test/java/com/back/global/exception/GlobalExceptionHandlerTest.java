@@ -2,15 +2,16 @@ package com.back.global.exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
+import java.sql.SQLException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -20,10 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MaxUploadSizeExceededException;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 class GlobalExceptionHandlerTest {
@@ -91,22 +89,6 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.error.resultCode").value("400-01"));
     }
 
-    @Test
-    void missingMultipartPart_mapsTo400InvalidInput() throws Exception {
-        mockMvc.perform(multipart("/test/part"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.resultCode").value("400-01"));
-    }
-
-    @Test
-    void multipart_용량초과는_첨부_용량초과_오류로_응답한다() {
-        var response = new GlobalExceptionHandler()
-                .handleMaxUploadSizeExceededException(new MaxUploadSizeExceededException(10L));
-
-        assertThat(response.getStatusCode()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST);
-        assertThat(response.getBody().getError().code()).isEqualTo("ATTACHMENT_TOO_LARGE");
-    }
-
     // 쿼리 파라미터를 enum으로 변환하지 못하는 경우(예: ?scope=open, 실제 상수는 OPEN).
     // 클라이언트 입력 오류이므로 500이 아니라 400이어야 한다.
     @Test
@@ -125,8 +107,29 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.error.resultCode").value("400-01"));
     }
 
+    @Test
+    void unsupportedContentType_mapsTo415() throws Exception {
+        mockMvc.perform(post("/test/valid")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("bio"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.error.resultCode").value("415-01"));
+    }
+
+    // 모르는 제약 위반은 코드 잘못이므로 계속 500으로 남아야 한다.
+    @Test
+    void unknownConstraintViolation_staysServerError() throws Exception {
+        mockMvc.perform(get("/test/unknown-constraint"))
+                .andExpect(status().isInternalServerError());
+    }
+
     @RestController
     static class TestController {
+
+        @GetMapping("/test/unknown-constraint")
+        public void unknownConstraint() {
+            throw new DataIntegrityViolationException("제약 위반", new SQLException("not null", "23502"));
+        }
 
         @GetMapping("/test/business")
         public void business() {
@@ -145,10 +148,6 @@ class GlobalExceptionHandlerTest {
 
         @PostMapping("/test/valid")
         public void valid(@Valid @RequestBody ValidBody body) {
-        }
-
-        @PostMapping("/test/part")
-        public void part(@RequestPart("file") MultipartFile file) {
         }
 
         @GetMapping("/test/enum-param")

@@ -1,12 +1,20 @@
 import type { RefObject } from 'react';
 import { DateSeparator } from '@/components/chat/DateSeparator';
 import { MessageBubble } from '@/components/chat/MessageBubble';
+import { OutgoingBubble } from '@/components/chat/OutgoingBubble';
 import { groupMessagesByDate } from '@/lib/chat/logic';
+import type { OutgoingMessage } from '@/lib/chat/outbox';
 import type { ChatMessage } from '@/lib/chat/types';
 
 type ChatRoomTimelineProps = {
   scrollRef: RefObject<HTMLDivElement | null>;
+  /** 대화의 끝을 표시하는 요소. 마지막 메시지가 화면에 보이는지 확인할 때 쓴다. */
+  endRef: RefObject<HTMLDivElement | null>;
   messages: ChatMessage[];
+  /** 아직 저장되지 않은 내 메시지. 늘 맨 아래에 둔다. */
+  outgoing: OutgoingMessage[];
+  onRetry: (clientMessageId: string) => void;
+  onDiscard: (clientMessageId: string) => void;
   viewerId: number | null;
   olderCursor: number | null;
   loadingOlder: boolean;
@@ -15,7 +23,11 @@ type ChatRoomTimelineProps = {
 
 export function ChatRoomTimeline({
   scrollRef,
+  endRef,
   messages,
+  outgoing,
+  onRetry,
+  onDiscard,
   viewerId,
   olderCursor,
   loadingOlder,
@@ -46,7 +58,11 @@ export function ChatRoomTimeline({
             ))}
           </div>
         ))}
+        {outgoing.map((message) => (
+          <OutgoingBubble key={message.clientMessageId} message={message} onRetry={onRetry} onDiscard={onDiscard} />
+        ))}
       </div>
+      <div ref={endRef} aria-hidden="true" className="h-px" />
     </div>
   );
 }

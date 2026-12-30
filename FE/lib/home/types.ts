@@ -1,7 +1,9 @@
+import type { Cancellation, PreviousSchedule } from '@/lib/performance/types';
+
 /** 공개(비인증) API가 돌려주는 모양. BE의 Public*Response와 1:1로 맞춘다. */
 
-/** 공개 응답의 회원 표시. 회원 id가 없다는 것이 인증 응답의 Author와의 차이다. */
-export type PublicAuthor = { nickname: string; verified: boolean };
+/** 공개 응답의 회원 표시. 프로필을 비회원에게 공개한 인증 연주자만 id가 있다. */
+export type PublicAuthor = { id?: number | null; nickname: string; verified: boolean };
 
 /** BE 공통 PageResponse<T>. */
 export type PageResponse<T> = {
@@ -41,6 +43,8 @@ export type PublicPerformance = {
   ticketInfo: string | null;
   ticketUrl: string | null;
   posterImageUrl: string | null;
+  cancellation: Cancellation | null;
+  previousSchedules: PreviousSchedule[];
   createdAt: string;
 };
 
@@ -64,21 +68,5 @@ export type CalendarEntry = {
   at: string;
   place: string | null;
   /** 눌러서 갈 곳. 없으면 표시만 한다. */
-  href: string | null;
-};
-
-/** 캐러셀 한 장. */
-export type Slide = {
-  /**
-   * `PAST_PERFORMANCE` 는 다가오는 공연이 없을 때만 쓰는 대체 슬라이드다.
-   * `PERFORMANCE` 로 뭉뚱그리면 지난 공연이 다가오는 것처럼 읽히므로 종류를 나눈다.
-   */
-  kind: 'PERFORMANCE' | 'PAST_PERFORMANCE' | NoticeType;
-  id: number;
-  title: string;
-  /** 부제 한 줄(일시·장소 등). */
-  caption: string;
-  body: string | null;
-  imageUrl: string | null;
   href: string | null;
 };

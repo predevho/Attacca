@@ -51,6 +51,14 @@ CONTEXT.md 규칙
 - docs/DOMAIN-MEMBER-STATUTE.md : 회원 도메인 규칙
 - docs/DOMAIN-VERIFIED-PERFORMER-CONSTITUTION.md : 인증 연주자 도메인 원칙
 - docs/DOMAIN-VERIFIED-PERFORMER-STATUTE.md : 인증 연주자 도메인 규칙
+- docs/DOMAIN-NOTIFICATION-CONSTITUTION.md : 알림 도메인 원칙
+- docs/DOMAIN-NOTIFICATION-STATUTE.md : 알림 도메인 규칙
+- docs/DOMAIN-REPORT-CONSTITUTION.md : 신고 도메인 원칙
+- docs/DOMAIN-REPORT-STATUTE.md : 신고 도메인 규칙
+- docs/DOMAIN-FOLLOW-CONSTITUTION.md : 팔로우 도메인 원칙
+- docs/DOMAIN-FOLLOW-STATUTE.md : 팔로우 도메인 규칙
+- docs/DOMAIN-BLOCK-CONSTITUTION.md : 차단 도메인 원칙
+- docs/DOMAIN-BLOCK-STATUTE.md : 차단 도메인 규칙
 
 ---
 
@@ -140,8 +148,17 @@ CONTEXT.md 규칙
 - 제목은 `유형: 한글 요약` 형태로 쓴다. (예: `feat: 백엔드 전역 기반 구성`, `docs: 설계 문서 작성`)
 - 본문에는 주요 변경 내역을 한글 불릿으로 정리한다.
 - 커밋은 관심사(빌드/설정, 문서, 기능 등) 단위로 분리한다. 성격이 다른 변경을 한 커밋에 섞지 않는다.
-- 커밋과 푸시는 사용자가 요청할 때만 수행한다.
+- 요청받은 작업은 작업 브랜치에 커밋하고 푸시해 `develop`으로 PR을 연다. `main`에 합치기, 배포, 강제 푸시는 사용자가 요청할 때만 수행한다.
 - 빌드 산출물(build/, .gradle/), IDE 설정(.idea/, .vscode/), .DS_Store 등은 커밋하지 않는다. (.gitignore로 관리)
+
+## 브랜치
+
+- `main` : 운영 서버의 코드. 직접 커밋하지 않는다. `develop`에서 PR로만 합친다.
+- `develop` : 다음 배포를 모으는 브랜치. 직접 커밋하지 않는다. 작업 브랜치에서 PR로만 합친다.
+- 작업 브랜치 : 작업마다 최신 `develop`에서 새로 만든다. 이름은 `유형/영문-요약`이다. (예: `feat/post-share`, `fix/chat-reconnect`)
+- PR 하나에는 작업 하나만 담는다. 제목은 커밋 제목과 같은 형태로 쓰고, 본문에 변경 내용과 확인한 것을 적는다.
+- 자동 검사(CI)가 모두 통과한 뒤에 합친다. 기능별 커밋이 남도록 merge commit으로 합치고, 합친 작업 브랜치는 지운다.
+- 운영의 급한 문제는 `main`에서 `hotfix/영문-요약`을 만들어 `main`으로 PR을 열고, 합친 뒤 `develop`에도 반영한다.
 
 ---
 
