@@ -100,6 +100,16 @@ error_count() {
     | awk '/^http_server_requests_seconds_count\{.*status="5/ { sum += $NF } END { print int(sum) }'
 }
 
+# 처음 켤 때 nginx -t가 먼저 돌면 포트를 잠깐 차지해 본체가 켜지지 못한다. 본체가 포트를 잡은 뒤 적는 pid를 기다린다.
+nginx_started() {
+  local _
+  for _ in $(seq 20); do
+    compose exec -T nginx test -s /run/nginx.pid && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 # 새 설정과 자리를 Nginx에 적용한다. 하나라도 잘못되면 파일까지 모두 이전으로 돌려, 재부팅해도 이전 버전이 뜨게 한다.
 switch_to() {
   local live=$STATE_DIR/nginx previous=$STATE_DIR/nginx.previous
@@ -110,7 +120,7 @@ switch_to() {
   printf 'set $backend %s:8080;\n' "$1" > "$live/backend.inc"
   chmod 644 "$live/backend.inc"
 
-  if compose up -d nginx && compose exec -T nginx nginx -t && compose exec -T nginx nginx -s reload; then
+  if compose up -d nginx && nginx_started && compose exec -T nginx nginx -t && compose exec -T nginx nginx -s reload; then
     return 0
   fi
   rm -f "${live:?}"/*

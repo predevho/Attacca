@@ -22,6 +22,7 @@ resource "aws_db_instance" "main" {
   vpc_security_group_ids = [aws_security_group.database.id]
   publicly_accessible    = false
   multi_az               = false
+  availability_zone      = aws_subnet.public.availability_zone # 앱 서버와 같은 구역. 구역 사이의 전송 요금과 지연이 없다
 
   # 시각은 UTC. 백업은 한국 시간 새벽 3시, 점검은 월요일 새벽 4시.
   backup_retention_period    = 7

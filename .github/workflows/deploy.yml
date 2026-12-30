@@ -79,11 +79,15 @@ jobs:
             --query Command.CommandId --output text)
 
           status=Pending
-          for _ in $(seq 200); do
+          for try in $(seq 200); do
             sleep 10
             result=$(aws ssm list-command-invocations --command-id "$command" --details --query 'CommandInvocations[0]')
             status=$(jq -r '.Status // "서버를 찾지 못함"' <<< "$result")
-            case $status in Pending | InProgress | Delayed) ;; *) break ;; esac
+            case $status in
+              Pending | InProgress | Delayed) ;;
+              서버를*) [ "$try" -lt 6 ] || break ;; # 방금 보낸 명령은 조회에 늦게 나타날 수 있다
+              *) break ;;
+            esac
           done
           # 배포 스크립트는 공개돼도 되는 내용만 출력한다.
           jq -r '.CommandPlugins[]?.Output // empty' <<< "$result"
