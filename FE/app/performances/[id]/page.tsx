@@ -1,122 +1,152 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { getBff, deleteBff } from '@/lib/api';
-import { canEdit, canDelete } from '@/lib/feed/logic';
+import { useParams } from 'next/navigation';
 import { AuthorBadge } from '@/components/feed/AuthorBadge';
-import { formatDateTime } from '@/lib/performance/logic';
+import { PageContainer } from '@/components/layout/PageContainer';
+import { PerformanceManage } from '@/components/performance/PerformanceManage';
+import { CanceledNotice, HiddenNotice, ScheduleChangeNotice } from '@/components/performance/PerformanceNotices';
+import { ReportForm } from '@/components/report/ReportForm';
+import { BackLink } from '@/components/ui/BackLink';
+import { LoadFailed } from '@/components/ui/LoadFailed';
+import { MemberLink } from '@/components/ui/MemberLink';
+import { getBff } from '@/lib/api';
 import type { Me } from '@/lib/feed/types';
+import { countdown, performancePhase } from '@/lib/performance/schedule';
 import type { Performance } from '@/lib/performance/types';
+import { kstParts } from '@/lib/time/kst';
 import { isHttpUrl } from '@/lib/url';
+import { useNow } from '@/lib/useNow';
+
+const WIDTH = 'pb-4 pt-2 md:pt-6';
+
+/** 자유롭게 쓴 글. 줄바꿈은 그대로 두고 빈 줄에서만 문단을 나눈다. */
+function Prose({ title, text }: { title: string; text: string }) {
+  return (
+    <section className="mt-7">
+      <h2 className="mb-2 text-lg font-bold">{title}</h2>
+      {text.trim().split(/\n\s*\n/).map((paragraph, i) => (
+        <p key={i} className="mb-4 whitespace-pre-line leading-relaxed last:mb-0">{paragraph}</p>
+      ))}
+    </section>
+  );
+}
 
 export default function PerformanceDetailPage() {
-  const router = useRouter();
-  const params = useParams<{ id: string }>();
-  const search = useSearchParams();
-  const id = params.id;
-  const posterFailed = search.get('posterFailed') === '1';
-
-  // undefined = 아직 모름, null = 비로그인. 어느 경로로 상세를 읽을지 정하는 데 쓴다.
+  const { id } = useParams<{ id: string }>();
+  const now = useNow();
+  // undefined = 아직 모름, null = 비회원이거나 확인하지 못함. 어느 경로로 읽을지 정한다.
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [identityVersion, setIdentityVersion] = useState(0);
   const [performance, setPerformance] = useState<Performance | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<'missing' | 'failed' | null>(null);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [justCanceled, setJustCanceled] = useState(false);
 
-  // 실패해도 로그인으로 보내지 않는다. 이 화면은 비로그인도 볼 수 있어야 한다.
+  // 실패해도 로그인으로 보내지 않는다. 이 화면은 비회원도 볼 수 있어야 한다.
   useEffect(() => {
-    getBff('/api/bff/me/identity').then((r) => setMe(r.ok ? (r.data as Me) : null));
-  }, []);
+    getBff<Me>('/api/bff/me/identity').then((r) => setMe(r.ok && r.data ? r.data : null));
+  }, [identityVersion]);
 
-  // 로그인했으면 인증 경로로 읽는다 — 공개 응답에는 주최자의 회원 id가 없어서
-  // 본인이어도 수정·삭제 버튼을 띄울 수 없기 때문이다(PublicMemberDisplay).
-  // 비로그인이면 공개 경로로 읽는다.
+  // 회원이면 인증 경로로 읽는다. 공개 응답에는 주최자의 회원 id가 없을 수 있어 본인에게도 관리 버튼을 띄울 수 없다.
   useEffect(() => {
     if (me === undefined) return;
-    const path = me ? `/api/bff/performances/${id}` : `/api/bff/public/performances/${id}`;
-    getBff<Performance>(path).then((r) => {
-      if (r.ok) setPerformance(r.data as Performance);
-      else setNotFound(true);
+    let left = false;
+    const read = me ? getBff<Performance>(`/api/bff/performances/${id}`, me.id) : getBff<Performance>(`/api/bff/public/performances/${id}`);
+    void read.then((r) => {
+      if (left) return;
+      if (r.ok && r.data) setPerformance(r.data);
+      else if (me && r.status === 401) setMe(null); // 그사이 로그인이 끝났다. 관리 버튼 없이 비회원으로 다시 읽는다
+      else if (me && r.status === 409) { setMe(undefined); setIdentityVersion((n) => n + 1); } // 다른 계정으로 바뀌었다. 누구인지부터 다시 확인한다
+      else setProblem(r.status === 404 ? 'missing' : 'failed');
     });
-  }, [id, me]);
+    return () => { left = true; };
+  }, [me, id]);
 
-  async function remove() {
-    if (!performance) return;
-    if (!window.confirm('이 공연을 삭제하시겠습니까? 삭제하면 되돌릴 수 없습니다.')) return;
-    const r = await deleteBff(`/api/bff/performances/${performance.id}`);
-    if (r.ok) router.push('/performances');
-    else setError(r.message ?? '삭제에 실패했습니다.');
+  const back = <BackLink href="/performances">공연</BackLink>;
+
+  if (problem === 'failed') return <PageContainer width="narrow" className={WIDTH}>{back}<LoadFailed /></PageContainer>;
+  if (problem === 'missing') {
+    return <PageContainer width="narrow" className={WIDTH}>{back}<p className="py-10 text-center text-ink-muted">없거나 지금은 볼 수 없는 공연입니다.</p></PageContainer>;
+  }
+  if (!performance) {
+    return <PageContainer width="narrow" className={WIDTH}>{back}<p role="status" className="py-10 text-center text-sm text-ink-faint">불러오는 중…</p></PageContainer>;
   }
 
-  if (notFound) {
-    return <PageContainer width="narrow" className="mt-16 text-sm text-ink-muted">삭제되었거나 없는 공연입니다.</PageContainer>;
-  }
-  if (!performance) return <PageContainer width="narrow" className="mt-16 text-sm text-ink-faint">불러오는 중...</PageContainer>;
+  const { year, month, day, weekday, time } = kstParts(performance.performedAt);
+  const phase = performancePhase(performance.performedAt, now);
+  const { cancellation } = performance;
+  const awaited = phase === 'upcoming' && !cancellation;
+  const remaining = awaited ? countdown(performance.performedAt, now) : null;
+  const poster = posterFailed ? null : performance.posterImageUrl;
+  const link = performance.ticketUrl && isHttpUrl(performance.ticketUrl) ? performance.ticketUrl : null;
+  const linkText = <>예매·안내 보기<span className="sr-only"> (새 창)</span><span aria-hidden="true">&nbsp;↗</span></>;
 
   return (
-    <PageContainer width="narrow" className="mt-6 pb-10 sm:mt-8" aria-label={`${performance.title} 공연 상세`}>
-      <button
-        type="button"
-        onClick={() => router.push('/performances')}
-        aria-label="공연 목록으로 돌아가기"
-        className="mb-5 inline-flex min-h-10 items-center rounded px-2 text-sm text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-      >
-        ← 공연 목록
-      </button>
+    <PageContainer width="narrow" aria-labelledby="performance-title" className={WIDTH}>
+      {back}
+      <div className={poster ? 'md:grid md:grid-cols-[17rem_1fr] md:grid-rows-[auto_1fr] md:gap-x-10' : ''}>
+        <header className="mt-1 md:col-start-2">
+          {performance.hiding && <HiddenNotice hiding={performance.hiding} />}
+          {cancellation && <CanceledNotice cancellation={cancellation} focusOnShow={justCanceled} />}
+          <p className="leading-none">
+            <time dateTime={performance.performedAt} className="flex flex-wrap items-baseline gap-x-2 gap-y-2">
+              <span className="text-sm text-ink-muted">{year}년</span>
+              <span className={`font-title font-semibold tabular-nums ${cancellation ? 'text-ink-muted' : ''} ${poster ? 'text-4xl' : 'text-6xl'}`}>{month}월 {day}일</span>
+              <span className="text-[17px]">{weekday}요일 {time}</span>
+            </time>
+          </p>
+          {remaining && <p className={`mt-2 text-sm font-semibold ${remaining === '오늘' ? 'text-danger' : 'text-brand'}`}>{remaining}</p>}
+          {!cancellation && phase === 'past' && <p className="mt-2 text-sm font-semibold text-ink-muted">지난 공연입니다.</p>}
+          {!cancellation && phase === 'started' && <p className="mt-2 text-sm font-semibold text-ink-muted">시작 시각이 지났습니다.</p>}
+          <h1 id="performance-title" className="mt-4 break-words font-title text-[26px] font-semibold leading-snug">{performance.title}</h1>
+          <p className="mt-2">{performance.venue}</p>
+          <p className="mt-1 text-sm text-ink-muted"><MemberLink member={performance.organizer}><AuthorBadge author={performance.organizer} /></MemberLink></p>
+          <ScheduleChangeNotice performance={performance} now={now} />
+          <PerformanceManage performance={performance} me={me ?? null} now={now}
+            onCanceled={(canceled) => { setPerformance(canceled); setJustCanceled(true); }} />
+        </header>
 
-      {posterFailed && (
-        <p className="mb-4 rounded border border-warn bg-surface-muted px-3 py-2 text-sm text-warn">
-          공연은 등록됐지만 포스터 업로드에 실패했습니다. 수정에서 다시 시도해 주세요.
-        </p>
-      )}
-
-      <div className="grid gap-6 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)] sm:items-start sm:gap-8">
-        {performance.posterImageUrl && (
-          <img src={performance.posterImageUrl} alt={`${performance.title} 포스터`} className="max-h-[28rem] w-full rounded object-contain sm:max-h-80" />
+        {poster && (
+          <div className="mt-5 md:col-start-1 md:row-span-2 md:row-start-1 md:mt-1">
+            <img src={poster} alt={`${performance.title} 포스터`} onError={() => setPosterFailed(true)}
+              className="mx-auto max-h-[60vh] max-w-full rounded md:sticky md:top-6 md:max-h-[80vh]" />
+          </div>
         )}
 
-        <div className={performance.posterImageUrl ? '' : 'sm:col-span-2'}>
-          <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <h1 className="min-w-0 break-words text-2xl font-bold leading-tight">{performance.title}</h1>
-            <div className="flex shrink-0 gap-1" aria-label="공연 관리 작업">
-          {canEdit(me ?? null, performance.organizer.id) && (
-            <button type="button" onClick={() => router.push(`/performances/${performance.id}/edit`)} aria-label="공연 수정" className="min-h-10 rounded px-3 text-sm text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">수정</button>
+        <div className="md:col-start-2">
+          {(performance.ticketInfo || (performance.ticketUrl && !link) || (link && !awaited)) && (
+            <dl className="mt-6 divide-y divide-line border-y border-line text-[15px]">
+              {performance.ticketInfo && <Info label="관람료">{performance.ticketInfo}</Info>}
+              {performance.ticketUrl && !link && <Info label="예매">{performance.ticketUrl}</Info>}
+              {link && !awaited && (
+                <Info label="안내"><a href={link} target="_blank" rel="noreferrer" className="font-semibold text-brand">{linkText}</a></Info>
+              )}
+            </dl>
           )}
-          {canDelete(me ?? null, performance.organizer.id) && (
-            <button type="button" onClick={remove} aria-label="공연 삭제" className="min-h-10 rounded px-3 text-sm text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">삭제</button>
+          {performance.program && <Prose title="프로그램" text={performance.program} />}
+          {performance.description && <Prose title="소개" text={performance.description} />}
+          {me && me.id !== performance.organizer.id && !performance.hiding && (
+            <ReportForm targetType="PERFORMANCE" targetId={performance.id} account={me.id} />
           )}
-            </div>
-          </div>
-
-          <div className="mb-5 text-sm text-ink-muted"><AuthorBadge author={performance.organizer} /></div>
-
-          {error && <p className="mb-3 text-sm text-danger" role="alert">{error}</p>}
-
-          <dl className="grid gap-x-5 gap-y-4 text-sm sm:grid-cols-2">
-            <div><dt className="mb-1 text-xs font-medium text-ink-muted">일시</dt><dd>{formatDateTime(performance.performedAt)}</dd></div>
-            <div><dt className="mb-1 text-xs font-medium text-ink-muted">장소</dt><dd>{performance.venue}</dd></div>
-            {performance.ticketInfo && <div><dt className="mb-1 text-xs font-medium text-ink-muted">관람료</dt><dd>{performance.ticketInfo}</dd></div>}
-            {performance.ticketUrl && (
-              <div>
-                <dt className="mb-1 text-xs font-medium text-ink-muted">티켓</dt>
-                <dd>
-                  {isHttpUrl(performance.ticketUrl)
-                    ? <a href={performance.ticketUrl} aria-label="티켓 예매하기 (새 창)" className="inline-flex min-h-10 items-center rounded bg-brand px-3 text-sm font-medium text-on-brand underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" target="_blank" rel="noreferrer">티켓 예매하기 ↗</a>
-                    : <span className="text-ink-muted">{performance.ticketUrl}</span>}
-                </dd>
-              </div>
-            )}
-          </dl>
         </div>
       </div>
 
-      {(performance.description || performance.program) && (
-        <div className="mt-8 grid gap-6 border-t border-line pt-6 sm:grid-cols-2">
-          {performance.description && <section><h2 className="mb-2 text-sm font-semibold">소개</h2><p className="whitespace-pre-wrap text-sm leading-6">{performance.description}</p></section>}
-          {performance.program && <section><h2 className="mb-2 text-sm font-semibold">프로그램</h2><p className="whitespace-pre-wrap text-sm leading-6">{performance.program}</p></section>}
+      {/* 구인의 지원 버튼처럼, 글이 길면 아래에 붙어 있다가 끝까지 내리면 제자리에 놓인다. */}
+      {link && awaited && (
+        <div data-bottom-bar className="sticky bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] z-10 mt-6 bg-paper py-3 md:bottom-0">
+          <a href={link} target="_blank" rel="noreferrer" className="flex min-h-12 items-center justify-center rounded-lg bg-ink font-semibold text-paper">{linkText}</a>
         </div>
       )}
     </PageContainer>
+  );
+}
+
+function Info({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[4.5rem_1fr] gap-3 py-2.5">
+      <dt className="text-ink-faint">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </div>
   );
 }
