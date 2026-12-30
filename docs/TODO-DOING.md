@@ -4,6 +4,28 @@
 
 ---
 
+* **첫 배포 이어서 하기** — 2026-12-30에 멈춘 곳. 다른 PC에서도 이 순서대로 이어서 할 수 있다.
+  * 끝난 것: `main`에 합치기, 앱 이미지 만들기, AWS 자원 51개, 두 서버의 준비 확인, `attacca` DB와 앱 계정(`infra/init-db.sh`), 필수 비밀값 6개. `INFRA_ENABLED`는 켜져 있고 `DEPLOY_ENABLED`는 없다.
+  * 남은 순서
+    1. [사용자] 가비아에서 `api`의 A 레코드를 앱 서버 주소로 추가한다. 주소는 아래 명령으로 본다. `www`는 그대로 둔다.
+    2. [사용자] Vercel의 Production 환경변수 `BE_BASE_URL`, `NEXT_PUBLIC_BE_WS_URL`을 바꾼다(값은 `docs/DEPLOY.md` 7단계). 아직 재배포하지 않는다.
+    3. `api.attacca.site`가 앱 서버 주소로 나오는지 확인한다. **나오기 전에 배포하면 인증서를 받지 못한다.**
+    4. 사용자에게 확인한 뒤 `gh variable set DEPLOY_ENABLED --body true`, 이어서 `main`의 CI를 실행한다. `backend` 환경의 승인은 사용자가 누른다.
+    5. HTTPS가 열리는지 확인한다. 인증서 발급은 실패해도 경고만 남으므로 직접 본다.
+    6. "배포"를 `monitoring`으로 실행한다. `revision`은 방금 배포한 `main` 커밋의 전체 SHA다.
+    7. [사용자] Vercel에서 같은 커밋을 Production으로 다시 배포한다.
+    8. `docs/DEPLOY.md`의 "배포 후 확인"을 하고, 첫 배포의 메모리와 스왑을 잰다.
+  * 그 뒤에 정할 것(한 번에 하나씩): 메일 서비스(없으면 자체 가입과 비밀번호 재설정이 안 된다), 카카오 키, 도메인 루트(`attacca.site`) 연결, 외부 접속 확인 서비스, 브랜치 보호.
+  * 아직 안 한 것: 노션 반영.
+  * 남은 순서에는 git, GitHub CLI(`gh auth login`), AWS CLI만 있으면 된다.
+
+    ```bash
+    aws login --profile attacca    # 브라우저에서 IAM 관리자로 로그인
+    export AWS_PROFILE=attacca AWS_REGION=ap-northeast-2
+    aws ec2 describe-instances --filters Name=tag:Name,Values=attacca-app Name=instance-state-name,Values=running \
+      --query 'Reservations[].Instances[].PublicIpAddress' --output text
+    ```
+
 * **기존 문제 수정(1단계)** — 2026-12-29 시작. 순서: 기존 문제 → PostgreSQL → 인증 → 도메인 기능 → 인프라.
   * 완료: 채팅 접근 통제(S1·S2), 날짜가 지나 실패하던 테스트 9건. 배포 전이다.
   * 완료: 백엔드 버그 D1(첨부 추가), D2(탈퇴), D3(임시 첨부 정리). Codex 교차 검토 반영, 전체 테스트 547개 통과.
@@ -26,7 +48,7 @@
 * **인프라** — 저장소 안의 작업은 2026-12-30에 끝났다(`docs/TODO-DONE.md`). 남은 일은 사용자의 승인과 직접 설정이 필요하다. 순서는 `docs/DEPLOY.md`의 "처음 만들기"다.
   * `main`에 합치기, AWS 자원 생성(비용 발생), GitHub 환경·Secrets, 비밀값, 도메인, 메일 서비스, Discord 채널, 외부 접속 확인 서비스.
   * 2026-12-30: 옛 AWS 자원이 없는 것을 확인하고 상태 버킷, GitHub 역할 3개, GitHub 환경 2개(본인 승인 필요)와 Secrets 5개를 만들었다. 이후 비밀값 6개를 모두 넣고 `INFRA_ENABLED`를 켰다. `DEPLOY_ENABLED`는 켜지 않았다.
-  * 2026-12-30: 첫 배포 전 QA를 마쳤다. 고친 것과 확인한 것은 `docs/AI-ACTION-LOGS.md`, 미룬 것은 `docs/TODO-BACKLOG.md`에 있다. 다음은 인프라 계획을 사용자가 승인하는 일이다.
+  * 2026-12-30: 첫 배포 전 QA를 마쳤다. 고친 것과 확인한 것은 `docs/AI-ACTION-LOGS.md`, 미룬 것은 `docs/TODO-BACKLOG.md`에 있다.
   * 만든 뒤 확인할 것: 실제 `t3.small`의 메모리, SSM 배포, CloudWatch 알림 3개, Discord와 메일 수신, 카카오 로그인.
 
 * **UI/UX 개선** — 2026-12-29 시작. Claude와 Codex가 따로 진단하고 토론한 방향으로 진행한다.
