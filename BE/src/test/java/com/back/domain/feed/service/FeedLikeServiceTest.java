@@ -73,6 +73,21 @@ class FeedLikeServiceTest {
     }
 
     @Test
+    void 삭제된_글의_댓글은_좋아요할_수_없지만_취소는_된다() {
+        service.likeComment(2L, commentId);
+        postRepository.findById(postId).orElseThrow().delete();
+        postRepository.flush();
+
+        assertThatThrownBy(() -> service.likeComment(3L, commentId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(t -> assertThat(((BusinessException) t).getErrorCode())
+                        .isEqualTo(ErrorCode.COMMENT_NOT_FOUND));
+        service.unlikeComment(2L, commentId);
+
+        assertThat(commentLikeRepository.count()).isZero();
+    }
+
+    @Test
     void 없는_댓글_좋아요는_COMMENT_NOT_FOUND() {
         assertThatThrownBy(() -> service.likeComment(2L, 999999L))
                 .isInstanceOf(BusinessException.class)
