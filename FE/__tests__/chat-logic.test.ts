@@ -1,22 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
-  toRoomCursorPage, sortByIdAsc, mergeMessages, formatChatTime, formatChatDate, groupMessagesByDate,
-  validateNewChat, toCreateDirectRequest,
+  sortByIdAsc, mergeMessages, formatChatTime, formatChatDate, groupMessagesByDate,
+  toCreateRoomRequest,
 } from '@/lib/chat/logic';
 import type { ChatMessage } from '@/lib/chat/types';
 
 function msg(id: number, createdAt = '2026-08-01T09:05:00'): ChatMessage {
-  return { id, roomId: 1, sender: { id: 2, nickname: 'A', verified: false }, content: `m${id}`, createdAt };
+  return { id, roomId: 1, sender: { id: 2, nickname: 'A', verified: false }, content: `m${id}`, createdAt, clientMessageId: null };
 }
-
-describe('toRoomCursorPage', () => {
-  it('마지막 아니면 nextCursor=number+1', () =>
-    expect(toRoomCursorPage({ content: [{ id: 1 } as never], number: 0, totalPages: 2, last: false }))
-      .toEqual({ items: [{ id: 1 }], nextCursor: 1 }));
-  it('마지막이면 null', () =>
-    expect(toRoomCursorPage({ content: [], number: 1, totalPages: 2, last: true }))
-      .toEqual({ items: [], nextCursor: null }));
-});
 
 describe('sortByIdAsc', () => {
   it('id 오름차순 정렬(원본 불변)', () => {
@@ -76,15 +67,17 @@ describe('채팅 시각과 날짜', () => {
   });
 });
 
-describe('validateNewChat', () => {
-  it('빈/0/음수 에러', () => {
-    expect(validateNewChat({ memberId: '' })).toMatch(/회원/);
-    expect(validateNewChat({ memberId: '0' })).toMatch(/회원/);
+describe('toCreateRoomRequest', () => {
+  it('1:1은 상대만 보낸다', () => {
+    expect(toCreateRoomRequest([7], false, '')).toEqual({ type: 'DIRECT', participantIds: [7] });
   });
-  it('양의 정수면 null', () => expect(validateNewChat({ memberId: '7' })).toBeNull());
-});
-
-describe('toCreateDirectRequest', () => {
-  it('DIRECT 요청 본문', () =>
-    expect(toCreateDirectRequest({ memberId: '7' })).toEqual({ type: 'DIRECT', participantIds: [7] }));
+  it('그룹은 앞뒤 공백을 뺀 이름과 함께 보낸다', () => {
+    expect(toCreateRoomRequest([7, 9], true, ' 앙상블 ')).toEqual({ type: 'GROUP', participantIds: [7, 9], title: '앙상블' });
+  });
+  it('이름이 공백뿐이면 보내지 않는다', () => {
+    expect(toCreateRoomRequest([7], true, '  ')).toEqual({ type: 'GROUP', participantIds: [7] });
+  });
+  it('1:1로 되돌렸으면 적어 둔 그룹 이름을 보내지 않는다', () => {
+    expect(toCreateRoomRequest([7], false, '앙상블')).toEqual({ type: 'DIRECT', participantIds: [7] });
+  });
 });

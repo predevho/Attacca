@@ -1,16 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+type MessageComposerProps = {
+  /** 쓰던 내용. 입력창이 잠시 사라져도 남아 있게 화면이 들고 있는다. */
+  value: string;
+  onChange: (value: string) => void;
+  onSend: (content: string) => void;
+  disabled?: boolean;
+  /** 앞 메시지의 결과를 봐야 더 보낼 수 있는지 안다. 쓰던 자리와 내용은 그대로 둔다. */
+  waiting?: boolean;
+};
 
-export function MessageComposer({ onSend, disabled = false }: { onSend: (content: string) => void; disabled?: boolean }) {
-  const [content, setContent] = useState('');
-
+export function MessageComposer({ value, onChange, onSend, disabled = false, waiting = false }: MessageComposerProps) {
   function send() {
-    if (disabled) return;
-    const trimmed = content.trim();
+    if (disabled || waiting) return;
+    const trimmed = value.trim();
     if (!trimmed) return;
     onSend(trimmed);
-    setContent('');
+    onChange('');
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -22,11 +28,11 @@ export function MessageComposer({ onSend, disabled = false }: { onSend: (content
 
   return (
     <footer role="contentinfo" className="flex shrink-0 gap-2 border-t border-line px-2 pt-2 pb-[env(safe-area-inset-bottom)]">
-      <textarea aria-label="메시지 입력" value={content} maxLength={2000} rows={1} disabled={disabled}
-        onChange={(e) => setContent(e.target.value)} onKeyDown={onKeyDown}
-        placeholder={disabled ? '연결 중…' : '메시지를 입력하세요 (Enter 전송)'}
+      <textarea aria-label="메시지 입력" value={value} maxLength={2000} rows={1} disabled={disabled}
+        onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown}
+        placeholder={disabled ? '불러오는 중…' : '메시지를 입력하세요 (Enter 전송)'}
         className="flex-1 resize-none rounded border border-line px-3 py-2 text-sm disabled:bg-surface-muted" />
-      <button type="button" onClick={send} disabled={disabled}
+      <button type="button" onClick={send} disabled={disabled || waiting}
         className="rounded bg-brand px-4 py-2 text-sm text-on-brand disabled:opacity-40">전송</button>
     </footer>
   );

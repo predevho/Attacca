@@ -6,15 +6,15 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.Table;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /** 채팅 메시지. append-only(수정·삭제 없음). 정렬·읽음 판정은 id(단조 증가) 기준. */
 @Entity
-@Table(name = "chat_message", indexes = @Index(name = "idx_chat_message_room", columnList = "roomId, id"))
+@Table(name = "chat_message")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ChatMessage extends BaseEntity {
@@ -31,6 +31,9 @@ public class ChatMessage extends BaseEntity {
 
     @Column(nullable = false, length = 2000)
     private String content;
+
+    /** 보내는 기기가 붙인 번호. 다시 보낸 것인지 가려낸다. 이 규칙이 생기기 전의 메시지는 null. */
+    private UUID clientMessageId;
 
     private ChatMessage(Long roomId, Long senderId, String content) {
         this.roomId = roomId;

@@ -27,18 +27,4 @@ class ChatParticipantTest {
         assertThat(p.isActive()).isTrue();
         assertThat(p.getLeftAt()).isNull();
     }
-
-    @Test
-    void updateLastRead는_더_큰_값으로만_전진한다() {
-        ChatParticipant p = ChatParticipant.join(10L, 1L);
-
-        p.updateLastRead(5L);
-        assertThat(p.getLastReadMessageId()).isEqualTo(5L);
-
-        p.updateLastRead(3L); // 뒤로 안 감
-        assertThat(p.getLastReadMessageId()).isEqualTo(5L);
-
-        p.updateLastRead(9L);
-        assertThat(p.getLastReadMessageId()).isEqualTo(9L);
-    }
 }

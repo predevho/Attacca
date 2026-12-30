@@ -3,5 +3,5 @@ import type { IdParams } from '@/lib/server/routeParams';
 
 export async function GET(_request: Request, { params }: IdParams) {
   const { id } = await params;
-  return proxyAuthed(`/api/chat/rooms/${id}`);
+  return proxyAuthed(`/api/v1/chat/rooms/${id}`);
 }

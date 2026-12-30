@@ -4,7 +4,7 @@ import type { ChatMessage } from '@/lib/chat/types';
 
 const msg = (id: number): ChatMessage => ({
   id, roomId: 1, sender: { id: 2, nickname: 'A', verified: false },
-  content: `m${id}`, createdAt: '2026-09-09T10:00:00',
+  content: `m${id}`, createdAt: '2026-09-09T10:00:00', clientMessageId: null,
 });
 
 describe('이전 메시지 붙이기', () => {

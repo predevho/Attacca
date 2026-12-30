@@ -5,11 +5,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.back.domain.chat.entity.ChatMessage;
 import com.back.domain.chat.entity.ChatParticipant;
 import com.back.domain.chat.entity.ChatRoom;
+import com.back.global.common.TimeCursor;
+import com.back.domain.member.entity.Member;
+import com.back.domain.member.repository.MemberRepository;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.PageRequest;
 
 @DataJpaTest
@@ -18,12 +23,13 @@ class ChatRepositoryTest {
     @Autowired ChatRoomRepository roomRepository;
     @Autowired ChatParticipantRepository participantRepository;
     @Autowired ChatMessageRepository messageRepository;
+    @Autowired MemberRepository memberRepository;
 
     @Test
     void findByDirectKey로_1대1_방을_찾는다() {
         ChatRoom room = roomRepository.save(ChatRoom.createDirect(3L, 7L));
 
-        Optional<ChatRoom> found = roomRepository.findByDirectKey(ChatRoom.directKey(7L, 3L));
+        Optional<ChatRoom> found = roomRepository.findByDirectKeyForUpdate(ChatRoom.directKey(7L, 3L));
 
         assertThat(found).isPresent();
         assertThat(found.get().getId()).isEqualTo(room.getId());
@@ -43,9 +49,9 @@ class ChatRepositoryTest {
         leftP.leave();
         participantRepository.save(leftP);
 
-        var page = roomRepository.findRoomsForMember(1L, PageRequest.of(0, 10));
+        var page = roomRepository.findRoomsForMember(1L, TimeCursor.LATEST, Limit.of(10));
 
-        assertThat(page.getContent()).extracting(ChatRoom::getId)
+        assertThat(page).extracting(ChatRoom::getId)
                 .containsExactly(newer.getId(), older.getId()); // 최신 먼저, left 제외
     }
 
@@ -59,8 +65,26 @@ class ChatRepositoryTest {
 
         assertThat(participantRepository.existsByRoomIdAndMemberIdAndLeftAtIsNull(room.getId(), 1L)).isTrue();
         assertThat(participantRepository.existsByRoomIdAndMemberIdAndLeftAtIsNull(room.getId(), 2L)).isFalse();
-        assertThat(participantRepository.findByRoomIdAndLeftAtIsNull(room.getId()))
+        assertThat(participantRepository.findByRoomIdAndLeftAtIsNullOrderByIdAsc(room.getId()))
                 .extracting(ChatParticipant::getMemberId).containsExactly(1L);
+    }
+
+    @Test
+    void 나갔거나_탈퇴를_신청했거나_탈퇴한_회원은_메시지를_받지_않는다() {
+        ChatRoom room = roomRepository.save(ChatRoom.createGroup(1L, "g"));
+        Member member = memberRepository.save(Member.createLocal("receiver", "x", "receiver@attacca.com", "받는사람"));
+        ChatParticipant participant = participantRepository.save(ChatParticipant.join(room.getId(), member.getId()));
+        assertThat(participantRepository.canReceive(room.getId(), member.getId())).isTrue();
+
+        member.requestWithdrawal(LocalDateTime.now());
+        assertThat(participantRepository.canReceive(room.getId(), member.getId())).as("신청").isFalse();
+        member.erase();
+        assertThat(participantRepository.canReceive(room.getId(), member.getId())).as("확정").isFalse();
+
+        Member other = memberRepository.save(Member.createLocal("leaver", "x", "leaver@attacca.com", "나간사람"));
+        participant = participantRepository.save(ChatParticipant.join(room.getId(), other.getId()));
+        participant.leave();
+        assertThat(participantRepository.canReceive(room.getId(), other.getId())).as("나감").isFalse();
     }
 
     @Test

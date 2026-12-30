@@ -1,16 +1,17 @@
 package com.back.domain.chat.websocket;
 
+import static com.back.support.TestMessages.message;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.back.domain.chat.dto.response.ChatRoomResponse;
 import com.back.domain.chat.dto.request.CreateRoomRequest;
 import com.back.domain.chat.entity.RoomType;
+import com.back.domain.chat.service.ChatMessageService;
 import com.back.domain.chat.service.ChatRoomService;
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestLogin;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -52,8 +53,9 @@ class ChatWebSocketIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired ChatRoomService roomService;
+    @Autowired ChatMessageService messageService;
     @Autowired MemberRepository memberRepository;
-    @Autowired JwtProvider jwtProvider;
+    @Autowired TestLogin testLogin;
     @Autowired @Qualifier("clientInboundChannel") MessageChannel clientInboundChannel;
 
     private WebSocketStompClient stompClient;
@@ -77,9 +79,9 @@ class ChatWebSocketIntegrationTest {
         alice = memberRepository.save(Member.createLocal("alice" + suffix, "pw", "a" + suffix + "@x.com", "앨리스" + suffix)).getId();
         bob = memberRepository.save(Member.createLocal("bob" + suffix, "pw", "b" + suffix + "@x.com", "밥" + suffix)).getId();
         carol = memberRepository.save(Member.createLocal("carol" + suffix, "pw", "c" + suffix + "@x.com", "캐럴" + suffix)).getId();
-        aliceToken = jwtProvider.createAccessToken(alice, Role.USER);
-        bobToken = jwtProvider.createAccessToken(bob, Role.USER);
-        carolToken = jwtProvider.createAccessToken(carol, Role.USER);
+        aliceToken = testLogin.accessToken(alice);
+        bobToken = testLogin.accessToken(bob);
+        carolToken = testLogin.accessToken(carol);
 
         ChatRoomResponse room = roomService.createRoom(alice,
                 new CreateRoomRequest(RoomType.DIRECT, List.of(bob), null));
@@ -103,7 +105,7 @@ class ChatWebSocketIntegrationTest {
         StompSession session = connect(aliceToken);
         BlockingQueue<Map> received = new LinkedBlockingDeque<>();
 
-        session.subscribe("/topic/rooms/" + roomId, new StompFrameHandler() {
+        session.subscribe("/topic/rooms." + roomId, new StompFrameHandler() {
             @Override public Type getPayloadType(StompHeaders headers) {
                 return Map.class;
             }
@@ -113,7 +115,7 @@ class ChatWebSocketIntegrationTest {
         });
         Thread.sleep(300); // 구독 반영 대기
 
-        session.send("/app/rooms/" + roomId + "/send", Map.of("content", "안녕 밥"));
+        messageService.send(alice, roomId, message("안녕 밥"));
 
         Map message = received.poll(3, TimeUnit.SECONDS);
         assertThat(message).isNotNull();
@@ -194,7 +196,7 @@ class ChatWebSocketIntegrationTest {
 
         try {
             StompSession carolSession = connectWithHandler(carolToken, errorCapturingHandler); // carol 은 이 방 참여자 아님
-            carolSession.subscribe("/topic/rooms/" + roomId, new StompFrameHandler() {
+            carolSession.subscribe("/topic/rooms." + roomId, new StompFrameHandler() {
                 @Override public Type getPayloadType(StompHeaders headers) {
                     return Map.class;
                 }
@@ -229,10 +231,9 @@ class ChatWebSocketIntegrationTest {
         // alice 를 bob 의 구독보다 먼저 연결해 둔다: CONNECT 시 ChatPresenceEventListener 가
         // 같은 방에 PRESENCE 브로드캐스트를 보내는데, 구독 이후에 새로 연결하면 그 프레임이
         // 실제 채팅 메시지보다 먼저 도착해 큐를 오염시킬 수 있기 때문이다.
-        StompSession aliceSession = connect(aliceToken);
         StompSession bobSession = connect(bobToken);
         BlockingQueue<Map> received = new LinkedBlockingDeque<>();
-        bobSession.subscribe("/topic/rooms/" + roomId, new StompFrameHandler() {
+        bobSession.subscribe("/topic/rooms." + roomId, new StompFrameHandler() {
             @Override public Type getPayloadType(StompHeaders headers) {
                 return Map.class;
             }
@@ -245,7 +246,7 @@ class ChatWebSocketIntegrationTest {
         });
         Thread.sleep(300); // 구독 반영 대기
 
-        aliceSession.send("/app/rooms/" + roomId + "/send", Map.of("content", "여전히 정상 동작"));
+        messageService.send(alice, roomId, message("여전히 정상 동작"));
 
         Map message = received.poll(3, TimeUnit.SECONDS);
         assertThat(message).isNotNull();
@@ -253,9 +254,9 @@ class ChatWebSocketIntegrationTest {
     }
 
     /**
-     * 참여자(alice)라도 클라이언트가 브로커 목적지(/topic/rooms/{id})로 직접 SEND 하면
+     * 참여자(alice)라도 클라이언트가 브로커 목적지(/topic/rooms.{id})로 직접 SEND 하면
      * StompAuthChannelInterceptor.authorizeSend 가 "/app/" 접두사가 아니라는 이유로 거부해야 한다.
-     * 이 경로가 막혀 있지 않으면 SimpleBroker 가 SEND 를 구독자에게 그대로 릴레이해
+     * 이 경로가 막혀 있지 않으면 RabbitMQ 가 SEND 를 구독자에게 그대로 릴레이해
      * @MessageMapping 핸들러(참여자 검증·영속화)를 완전히 우회하게 된다 — 이번 수정의 핵심 시나리오.
      *
      * 검증 방식은 test 3(비참여자 구독 거부)과 동일하게, 와이어로 오는 STOMP ERROR 는 일반화된
@@ -303,7 +304,7 @@ class ChatWebSocketIntegrationTest {
         try {
             // alice 는 이 방의 정당한 참여자이지만, 브로커 목적지(/topic/...)로 직접 SEND 하는 것 자체가 금지된다.
             StompSession aliceSession = connectWithHandler(aliceToken, errorCapturingHandler);
-            aliceSession.send("/topic/rooms/" + roomId, Map.of("content", "위조 메시지"));
+            aliceSession.send("/topic/rooms." + roomId, Map.of("content", "위조 메시지"));
 
             Throwable error = errors.poll(3, TimeUnit.SECONDS);
             assertThat(error)
@@ -321,12 +322,11 @@ class ChatWebSocketIntegrationTest {
             interceptableChannel.removeInterceptor(sendFailureCapture);
         }
 
-        // 브로커 목적지 SEND 가 거부된 뒤에도 정상적인 /app/ 경로 SEND 는 여전히 동작함을 재확인한다
+        // 브로커 목적지 SEND 가 거부된 뒤에도 정상적인 전송은 여전히 동작함을 재확인한다
         // (인터셉터가 과도하게 막아버려 test 1 이 우연히 통과하는 게 아님을 보장하는 대조군).
-        StompSession aliceSession2 = connect(aliceToken);
         StompSession bobSession = connect(bobToken);
         BlockingQueue<Map> received = new LinkedBlockingDeque<>();
-        bobSession.subscribe("/topic/rooms/" + roomId, new StompFrameHandler() {
+        bobSession.subscribe("/topic/rooms." + roomId, new StompFrameHandler() {
             @Override public Type getPayloadType(StompHeaders headers) {
                 return Map.class;
             }
@@ -338,7 +338,7 @@ class ChatWebSocketIntegrationTest {
         });
         Thread.sleep(300); // 구독 반영 대기
 
-        aliceSession2.send("/app/rooms/" + roomId + "/send", Map.of("content", "정상 경로는 여전히 동작"));
+        messageService.send(alice, roomId, message("정상 경로는 여전히 동작"));
 
         Map message = received.poll(3, TimeUnit.SECONDS);
         assertThat(message).isNotNull();
