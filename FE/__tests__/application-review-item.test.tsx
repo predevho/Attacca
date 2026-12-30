@@ -3,72 +3,85 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { ApplicationReviewItem } from '@/components/verification/ApplicationReviewItem';
 import type { Application } from '@/lib/verification/types';
 
+const CODE = 'ATTA-2222-3333-4444';
 const pending: Application = {
   id: 1, memberId: 5, applicant: { id: 5, nickname: '신청자', verified: false }, statement: '5년 활동', evidenceUrls: ['http://a'],
-  status: 'PENDING', decisionReason: null, decidedBy: null, decidedAt: null, createdAt: '2026-08-01T00:00',
+  status: 'PENDING', decisionReason: null, decidedBy: null, decidedAt: null, createdAt: '2026-08-01T00:00', agreedPublicProfile: true,
+  ownershipCode: { code: CODE, expiresAt: '2099-01-06T09:00:00' },
 };
 
-function handlers() { return { onApprove: vi.fn(), onReject: vi.fn(), onRevoke: vi.fn() }; }
+function show(over: Partial<Application> = {}) {
+  const h = { onApprove: vi.fn(), onReject: vi.fn(), onRevoke: vi.fn() };
+  render(<ApplicationReviewItem application={{ ...pending, ...over }} busy={false} {...h} />);
+  return h;
+}
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 describe('ApplicationReviewItem', () => {
-  it('신청자·사유 표시', () => {
-    render(<ApplicationReviewItem application={pending} {...handlers()} />);
-    expect(screen.getByText('신청자')).toBeInTheDocument();
-    expect(screen.getByText('#5')).toBeInTheDocument(); // 번호는 보조로 남긴다
+  it('신청자, 사유, 링크, 찾을 코드를 보여준다', () => {
+    show();
+    expect(screen.getByRole('heading', { name: /신청자/ })).toHaveTextContent('#5'); // 번호는 보조로 남긴다
     expect(screen.getByText('5년 활동')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /활동 링크 1/ })).toHaveAttribute('href', 'http://a');
+    expect(screen.getByText(CODE)).toBeInTheDocument();
   });
 
-  it('PENDING: 승인 클릭 시 즉시 onApprove(id)', () => {
-    const h = handlers();
-    render(<ApplicationReviewItem application={pending} {...h} />);
-    fireEvent.click(screen.getByRole('button', { name: '승인' }));
-    expect(h.onApprove).toHaveBeenCalledWith(1);
+  it('무엇을 확인했는지 적어야 승인하고, 본 코드를 함께 보낸다', () => {
+    const h = show();
+    click('신청자 승인');
+    click('승인하기');
+    expect(screen.getByRole('alert')).toHaveTextContent('무엇을 확인했는지');
+    expect(h.onApprove).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('확인한 내용'), { target: { value: ' 인스타그램 소개 ' } });
+    click('승인하기');
+    expect(h.onApprove).toHaveBeenCalledWith(CODE, '인스타그램 소개');
   });
 
-  it('PENDING: 거절은 사유 펼침 후 제출 시 onReject(id, reason)', () => {
-    const h = handlers();
-    render(<ApplicationReviewItem application={pending} {...h} />);
-    fireEvent.click(screen.getByRole('button', { name: '거절' }));
-    fireEvent.change(screen.getByLabelText('처리 사유'), { target: { value: '증빙 부족' } });
-    fireEvent.click(screen.getByRole('button', { name: '제출' }));
-    expect(h.onReject).toHaveBeenCalledWith(1, '증빙 부족');
+  it('코드의 기한이 지났으면 승인할 수 없고 거절만 할 수 있다', () => {
+    show({ ownershipCode: { code: CODE, expiresAt: '2020-01-01T00:00:00' } });
+    expect(screen.getByText(/새 코드를 받아야 승인할 수 있습니다/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '신청자 승인' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '신청자 거절' })).toBeInTheDocument();
   });
 
-  it('거절 사유 비면 제출 막고 에러', () => {
-    const h = handlers();
-    render(<ApplicationReviewItem application={pending} {...h} />);
-    fireEvent.click(screen.getByRole('button', { name: '거절' }));
-    fireEvent.click(screen.getByRole('button', { name: '제출' }));
+  it('거절 사유를 적어야 거절한다', () => {
+    const h = show();
+    click('신청자 거절');
+    click('거절하기');
+    expect(screen.getByRole('alert')).toHaveTextContent('사유');
     expect(h.onReject).not.toHaveBeenCalled();
-    expect(screen.getByText(/사유/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('거절 사유'), { target: { value: '증빙 부족' } });
+    click('거절하기');
+    expect(h.onReject).toHaveBeenCalledWith('증빙 부족');
   });
 
-  it('APPROVED: 철회만 노출, 제출 시 onRevoke(id, reason)', () => {
-    const h = handlers();
-    render(<ApplicationReviewItem application={{ ...pending, status: 'APPROVED' }} {...h} />);
-    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '철회' }));
-    fireEvent.change(screen.getByLabelText('처리 사유'), { target: { value: '자격 상실' } });
-    fireEvent.click(screen.getByRole('button', { name: '제출' }));
-    expect(h.onRevoke).toHaveBeenCalledWith(1, '자격 상실');
+  it('관리자만 보는 내용이 신청자에게 보이는 사유로 옮겨 가지 않는다', () => {
+    show();
+    click('신청자 승인');
+    fireEvent.change(screen.getByLabelText('확인한 내용'), { target: { value: '전화로 확인' } });
+    click('닫기');
+    click('신청자 거절');
+    expect(screen.getByLabelText('거절 사유')).toHaveValue('');
   });
 
-  it('REJECTED: 액션 없음, 사유 표시', () => {
-    const h = handlers();
-    render(<ApplicationReviewItem application={{ ...pending, status: 'REJECTED', decisionReason: '부족' }} {...h} />);
-    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument();
-    expect(screen.getByText('부족')).toBeInTheDocument();
+  it('승인된 신청은 확인한 내용을 보이고 철회만 할 수 있다', () => {
+    const h = show({ status: 'APPROVED', ownershipCode: null, checkedEvidence: '인스타그램 소개' });
+    expect(screen.getByText('확인한 내용: 인스타그램 소개')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '신청자 승인' })).not.toBeInTheDocument();
+    click('신청자 철회');
+    fireEvent.change(screen.getByLabelText('철회 사유'), { target: { value: '자격 상실' } });
+    click('철회하기');
+    expect(h.onRevoke).toHaveBeenCalledWith('자격 상실');
   });
 
-  it('신청자를 번호가 아니라 닉네임으로 보여준다', () => {
-    // "회원 #9"만 보이면 어드민이 누구를 승인하는지 모른 채 눌러야 한다(2026-09-09 확인).
-    render(<ApplicationReviewItem application={pending} {...handlers()} />);
-    expect(screen.getByText('신청자')).toBeInTheDocument();
+  it('거절된 신청은 사유만 보인다', () => {
+    show({ status: 'REJECTED', ownershipCode: null, decisionReason: '부족' });
+    expect(screen.getByText('회원에게 남긴 말: 부족')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('표시정보가 없으면 회원 번호로 되돌아간다', () => {
-    render(<ApplicationReviewItem application={{ ...pending, applicant: null }} {...handlers()} />);
-    expect(screen.getByText(/회원 #/)).toBeInTheDocument();
+  it('표시정보가 없으면 회원 번호로 보여준다', () => {
+    show({ applicant: null });
+    expect(screen.getByRole('heading', { name: '회원 #5' })).toBeInTheDocument();
   });
 });

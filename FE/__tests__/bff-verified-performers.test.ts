@@ -7,7 +7,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,7 +22,7 @@ describe('BFF 인증 연주자 회원 라우트', () => {
     const { POST } = await import('@/app/api/bff/verified-performers/applications/route');
     const res = await POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ statement: 's' }) }));
     expect(res.status).toBe(200);
-    expect(String(f.mock.calls[0][0])).toContain('/api/verified-performers/applications');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/verified-performers/applications');
     expect((f.mock.calls[0][1] as RequestInit).method).toBe('POST');
   });
 
@@ -31,6 +31,6 @@ describe('BFF 인증 연주자 회원 라우트', () => {
     vi.stubGlobal('fetch', f);
     const { GET } = await import('@/app/api/bff/verified-performers/applications/me/route');
     await GET();
-    expect(String(f.mock.calls[0][0])).toContain('/api/verified-performers/applications/me');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/verified-performers/applications/me');
   });
 });

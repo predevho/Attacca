@@ -1,40 +1,54 @@
-import { isHttpUrl, statusLabel } from '@/lib/verification/logic';
+import type { Ref } from 'react';
+import { ExternalLinks } from '@/components/verification/ExternalLinks';
+import { kstParts } from '@/lib/time/kst';
+import { statusLabel } from '@/lib/verification/logic';
 import type { Application } from '@/lib/verification/types';
 
-const MESSAGE: Record<Application['status'], string> = {
-  PENDING: '심사 중입니다. 결과를 기다려 주세요.',
-  APPROVED: '인증 연주자로 승인되었습니다.',
-  REJECTED: '신청이 거절되었습니다.',
-  REVOKED: '인증이 철회되었습니다.',
+const TITLE: Record<Application['status'], string> = {
+  PENDING: '심사 중입니다',
+  APPROVED: '인증 연주자입니다',
+  REJECTED: '승인되지 않았습니다',
+  REVOKED: '인증이 철회되었습니다',
 };
 
-export function MyStatusCard({ application }: { application: Application }) {
+function dayText(value: string): string {
+  const { year, month, day } = kstParts(value);
+  return `${year}년 ${month}월 ${day}일`;
+}
+
+type MyStatusCardProps = {
+  application: Application;
+  /** 신청한 뒤 이 제목으로 초점을 옮긴다. */
+  headingRef?: Ref<HTMLHeadingElement>;
+  /** 아래 신청서에 같은 내용이 채워져 있으면 감춘다. */
+  showContent?: boolean;
+};
+
+export function MyStatusCard({ application, headingRef, showContent = true }: MyStatusCardProps) {
+  const { status, statement, evidenceUrls, decisionReason, createdAt, decidedAt } = application;
   return (
-    <section className="flex flex-col gap-4 rounded-lg border border-line bg-surface p-4" aria-label={`상태: ${statusLabel(application.status)}`} aria-live="polite">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 className="text-base font-semibold">인증 신청 상태</h2>
-        <span className="rounded-full bg-surface-muted px-2 py-1 text-xs font-medium text-ink-muted">{statusLabel(application.status)}</span>
-      </div>
-      <p className="text-sm font-medium">{MESSAGE[application.status]}</p>
-      <fieldset className="text-sm text-ink-muted">
-        <legend className="mb-1 font-medium text-ink-muted">지원 사유</legend>
-        <p className="whitespace-pre-wrap">{application.statement}</p>
-      </fieldset>
-      {application.evidenceUrls.length > 0 && (
-        <fieldset className="text-sm"><legend className="mb-1 font-medium text-ink-muted">증빙 링크</legend><ul className="flex flex-col gap-1">
-          {application.evidenceUrls.map((u, i) => (
-            <li key={i}>
-              {isHttpUrl(u)
-                ? <a href={u} target="_blank" rel="noreferrer" className="break-words text-brand-strong underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">{u}</a>
-                : <span>{u}</span>}
-            </li>
-          ))}
-        </ul></fieldset>
+    <section aria-label={`상태: ${statusLabel(status)}`} className="border-y border-line py-5">
+      <h2 ref={headingRef} tabIndex={-1} className="text-lg font-bold outline-none">{TITLE[status]}</h2>
+      <p className="mt-1 text-sm text-ink-muted">
+        {status === 'PENDING' ? `${dayText(createdAt)}에 신청했습니다. 결과가 나오면 여기에 표시됩니다.` : decidedAt && `${dayText(decidedAt)}에 처리되었습니다.`}
+      </p>
+      {decisionReason && (
+        <div className="mt-4">
+          <h3 className="text-sm font-semibold">관리자가 남긴 말</h3>
+          <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{decisionReason}</p>
+        </div>
       )}
-      {application.decisionReason && (
-        <fieldset className="text-sm text-ink-muted"><legend className="mb-1 font-medium text-ink-muted">처리 사유</legend>
-          <p className="whitespace-pre-wrap">{application.decisionReason}</p>
-        </fieldset>
+      {showContent && statement && (
+        <div className="mt-4">
+          <h3 className="text-sm font-semibold">지원 사유</h3>
+          <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{statement}</p>
+        </div>
+      )}
+      {showContent && evidenceUrls.length > 0 && (
+        <div className="mt-4">
+          <h3 className="text-sm font-semibold">활동 링크</h3>
+          <ExternalLinks urls={evidenceUrls} />
+        </div>
       )}
     </section>
   );

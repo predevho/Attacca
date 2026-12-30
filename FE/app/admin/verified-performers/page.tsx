@@ -2,15 +2,22 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { getBff, postBff } from '@/lib/api';
-import { useInfiniteList } from '@/lib/feed/useInfiniteList';
-import { toCursorPage, toGrantRequest } from '@/lib/verification/logic';
+import { AdminPageFrame } from '@/components/admin/AdminPageFrame';
+import { ListSkeleton } from '@/components/ui/ListSkeleton';
+import { LoadFailed } from '@/components/ui/LoadFailed';
+import { SectionFailed } from '@/components/ui/SectionFailed';
 import { ApplicationReviewItem } from '@/components/verification/ApplicationReviewItem';
 import { GrantForm } from '@/components/verification/GrantForm';
-import { AdminPageFrame } from '@/components/admin/AdminPageFrame';
-import type { CursorPage, Me } from '@/lib/feed/types';
-import type { Application, GrantFormValues, PageResponse, VerificationStatus } from '@/lib/verification/types';
+import { getBff, postBff } from '@/lib/api';
+import { useRequireMe } from '@/lib/auth/useRequireMe';
+import { failureMessage } from '@/lib/failureMessage';
+import type { CursorPage } from '@/lib/feed/types';
+import { useInfiniteList } from '@/lib/feed/useInfiniteList';
+import { toGrantRequest } from '@/lib/verification/logic';
+import type { Application, GrantFormValues, VerificationStatus } from '@/lib/verification/types';
 
+const PATH = '/api/bff/admin/verified-performers';
+const TITLE = '인증 연주자 심사';
 const TABS: { key: VerificationStatus; label: string }[] = [
   { key: 'PENDING', label: '심사 중' },
   { key: 'APPROVED', label: '승인됨' },
@@ -18,105 +25,82 @@ const TABS: { key: VerificationStatus; label: string }[] = [
   { key: 'REVOKED', label: '철회됨' },
 ];
 
-function ReviewList({
-  status, onApprove, onReject, onRevoke,
-}: {
+/** 다시 읽을 때는 부모가 key를 바꿔 새로 연다. */
+function ReviewList({ status, account, busy, onDecide }: {
   status: VerificationStatus;
-  onApprove: (id: number) => void;
-  onReject: (id: number, reason: string) => void;
-  onRevoke: (id: number, reason: string) => void;
+  account: number;
+  busy: boolean;
+  onDecide: (path: string, done: string, body: unknown) => void;
 }) {
-  // 재조회는 부모가 key(`status:refreshKey`)를 바꿔 이 컴포넌트를 리마운트하는 것으로 처리한다.
-  const fetchPage = useCallback(async (cursor: number | null): Promise<CursorPage<Application> | null> => {
-    const pageNum = cursor ?? 0;
-    const r = await getBff<PageResponse<Application>>(`/api/bff/admin/verified-performers/applications?status=${status}&page=${pageNum}`);
-    return r.ok ? toCursorPage(r.data as PageResponse<Application>) : null;
-  }, [status]);
-
-  const { items, isLoading, error, loaded, hasMore, sentinelRef } = useInfiniteList<Application>(fetchPage);
+  const fetchPage = useCallback(async (cursor: number | null) => {
+    const r = await getBff<CursorPage<Application>>(`${PATH}/applications?status=${status}${cursor === null ? '' : `&cursor=${cursor}`}`, account);
+    return r.ok && r.data ? r.data : null;
+  }, [status, account]);
+  const { items, isLoading, error, loaded, hasMore, sentinelRef, retry } = useInfiniteList<Application>(fetchPage);
 
   return (
     <>
-      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
-      <ul className="flex flex-col gap-3">
-        {items.map((a) => (
-          <ApplicationReviewItem key={a.id} application={a} onApprove={onApprove} onReject={onReject} onRevoke={onRevoke} />
-        ))}
+      <ul>
+        {items.map((application) => {
+          const path = `${PATH}/applications/${application.id}`;
+          const name = application.applicant?.nickname ?? `회원 #${application.memberId}`;
+          return (
+            <ApplicationReviewItem key={application.id} application={application} busy={busy}
+              onApprove={(ownershipCode, checkedEvidence) => onDecide(`${path}/approve`, `‘${name}’ 신청을 승인했습니다.`, { ownershipCode, checkedEvidence })}
+              onReject={(reason) => onDecide(`${path}/reject`, `‘${name}’ 신청을 거절했습니다.`, { reason })}
+              onRevoke={(reason) => onDecide(`${path}/revoke`, `‘${name}’ 인증을 철회했습니다.`, { reason })} />
+          );
+        })}
       </ul>
-      {isLoading && <p className="py-4 text-center text-sm text-ink-faint">불러오는 중...</p>}
+      {error && <SectionFailed what="신청 목록" onRetry={retry} />}
+      {isLoading && <ListSkeleton rows={2} />}
       {hasMore && <div ref={sentinelRef} className="h-8" />}
-      {loaded && items.length === 0 && (
-        <p className="py-8 text-center text-sm text-ink-faint">해당 상태의 신청이 없습니다.</p>
-      )}
+      {loaded && items.length === 0 && <p className="py-10 text-center text-ink-muted">해당하는 신청이 없습니다.</p>}
     </>
   );
 }
 
 export default function AdminVerifiedPerformersPage() {
   const router = useRouter();
-  const [ready, setReady] = useState(false);
+  const { me, failed } = useRequireMe();
   const [status, setStatus] = useState<VerificationStatus>('PENDING');
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [grantSubmitting, setGrantSubmitting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
 
-  useEffect(() => {
-    getBff('/api/bff/me/identity').then((r) => {
-      if (!r.ok) { router.push('/login'); return; }
-      const me = r.data as Me;
-      if (me.role !== 'ADMIN') { router.push('/feed'); return; }
-      setReady(true);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => { if (me && me.role !== 'ADMIN') router.push('/'); }, [me, router]);
 
-  async function act(path: string, body?: unknown) {
-    const r = body === undefined ? await postBff(path) : await postBff(path, body);
-    if (r.ok) { setMessage(null); setRefreshKey((k) => k + 1); }
-    else setMessage(r.message ?? '처리에 실패했습니다.');
+  async function decide(path: string, done: string, body: unknown): Promise<boolean> {
+    if (busy || !me) return false;
+    setBusy(true);
+    setMessage(null);
+    const r = await postBff(path, body, me.id);
+    setBusy(false);
+    setMessage(r.ok ? { text: done, failed: false } : { text: failureMessage(r, '처리하지 못했습니다. 다시 시도해 주세요.'), failed: true });
+    // 409는 그 사이 신청자가 코드를 새로 받았거나 다른 관리자가 처리한 것이다. 목록을 다시 읽어야 한다.
+    if (r.ok || r.status === 409) setVersion((n) => n + 1);
+    return r.ok;
   }
 
-  const onApprove = (id: number) => act(`/api/bff/admin/verified-performers/applications/${id}/approve`);
-  const onReject = (id: number, reason: string) => act(`/api/bff/admin/verified-performers/applications/${id}/reject`, { reason });
-  const onRevoke = (id: number, reason: string) => act(`/api/bff/admin/verified-performers/applications/${id}/revoke`, { reason });
-
-  async function onGrant(v: GrantFormValues) {
-    setGrantSubmitting(true);
-    const r = await postBff('/api/bff/admin/verified-performers/grant', toGrantRequest(v));
-    setGrantSubmitting(false);
-    if (r.ok) { setMessage('직접지정 완료'); setRefreshKey((k) => k + 1); }
-    else setMessage(r.message ?? '직접지정에 실패했습니다.');
-  }
-
-  if (!ready) {
-    return (
-      <AdminPageFrame title="인증 연주자 심사" className="text-sm text-ink-faint">
-        불러오는 중...
-      </AdminPageFrame>
-    );
-  }
+  if (failed) return <AdminPageFrame title={TITLE}><div className="mt-6"><LoadFailed /></div></AdminPageFrame>;
+  if (me?.role !== 'ADMIN') return <AdminPageFrame title={TITLE}><div className="mt-6"><ListSkeleton rows={3} /></div></AdminPageFrame>;
 
   return (
-    <AdminPageFrame title="인증 연주자 심사" description="신청을 검토하고 처리합니다.">
+    <AdminPageFrame title={TITLE} description="신청자가 적은 계정에 코드가 올라왔는지 확인하고 승인합니다.">
       <div className="mt-6">
-        <div className="mb-6"><GrantForm submitting={grantSubmitting} onGrant={onGrant} /></div>
-
-        {message && <p className="mb-3 text-sm text-ink-muted">{message}</p>}
-
-        <div className="mb-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="신청 상태">
-          {TABS.map((t) => (
-            <button key={t.key} type="button" onClick={() => setStatus(t.key)}
-              role="tab" aria-selected={status === t.key} aria-controls={`verification-panel-${t.key}`}
-              className={`min-h-10 shrink-0 rounded-full px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${status === t.key ? 'bg-brand text-on-brand' : 'bg-surface-muted text-ink-muted'}`}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div id={`verification-panel-${status}`} role="tabpanel" aria-label={`${TABS.find((t) => t.key === status)?.label} 신청 목록`}>
-          <ReviewList key={`${status}:${refreshKey}`} status={status}
-            onApprove={onApprove} onReject={onReject} onRevoke={onRevoke} />
-        </div>
+        <GrantForm busy={busy} onGrant={(values: GrantFormValues) => decide(`${PATH}/grant`, '인증 연주자로 지정했습니다.', toGrantRequest(values))} />
+      </div>
+      <div className="mt-6 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="신청 상태">
+        {TABS.map(({ key, label }) => (
+          <button key={key} type="button" aria-pressed={status === key} onClick={() => { setStatus(key); setMessage(null); }}
+            className={`min-h-11 shrink-0 cursor-pointer rounded-full px-4 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${status === key ? 'bg-ink font-semibold text-paper' : 'bg-surface-muted text-ink-muted'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p role={message?.failed ? 'alert' : 'status'} className={`mt-4 text-sm empty:hidden ${message?.failed ? 'text-danger' : 'text-success'}`}>{message?.text}</p>
+      <div className="mt-2">
+        <ReviewList key={`${status}:${version}:${me.id}`} status={status} account={me.id} busy={busy} onDecide={(...args) => void decide(...args)} />
       </div>
     </AdminPageFrame>
   );
