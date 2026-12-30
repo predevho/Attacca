@@ -3,23 +3,21 @@ package com.back.domain.member.oauth;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.back.domain.member.oauth.KakaoOAuthClient.KakaoAccount;
-import com.back.domain.member.oauth.KakaoOAuthClient.KakaoProfile;
 import com.back.domain.member.oauth.KakaoOAuthClient.KakaoUserResponse;
 import org.junit.jupiter.api.Test;
 
 class KakaoOAuthClientTest {
 
     @Test
-    void toUserInfo_mapsVerifiedEmailAndNickname() {
+    void toUserInfo_mapsVerifiedEmail() {
         KakaoUserResponse res = new KakaoUserResponse(1234L,
-                new KakaoAccount("user@kakao.com", true, new KakaoProfile("카카오닉")));
+                new KakaoAccount("user@kakao.com", true));
 
         OAuthUserInfo info = KakaoOAuthClient.toUserInfo(res);
 
         assertThat(info.providerUserId()).isEqualTo("1234");
         assertThat(info.email()).isEqualTo("user@kakao.com");
         assertThat(info.emailVerified()).isTrue();
-        assertThat(info.nickname()).isEqualTo("카카오닉");
     }
 
     @Test

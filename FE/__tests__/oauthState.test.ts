@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
-import { STATE_COOKIE, issueState, verifyState, clearState } from '@/lib/server/oauthState';
+import { NEXT_COOKIE, STATE_COOKIE, issueNext, issueState, verifyState, clearState } from '@/lib/server/oauthState';
 import type { CookieStore } from '@/lib/server/cookies';
 
 function fakeStore(): CookieStore & { jar: Record<string, string> } {
@@ -43,5 +43,12 @@ describe('oauthState', () => {
     issueState(store);
     clearState(store);
     expect(store.jar[STATE_COOKIE]).toBeUndefined();
+  });
+
+  it('목적지 없이 다시 시작하면 앞서 남은 목적지를 지운다', () => {
+    const store = fakeStore();
+    issueNext(store, '/chat/3');
+    issueNext(store, null);
+    expect(store.jar[NEXT_COOKIE]).toBeUndefined();
   });
 });
