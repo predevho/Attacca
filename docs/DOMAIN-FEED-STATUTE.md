@@ -81,7 +81,7 @@ com.back.domain.feed
 ## 5. 작성자 표시 협력 & N+1 방지 (확정)
 
 * FEED는 `authorId`만 저장한다. 작성자 표시정보는 **MEMBER 서비스의 배치 조회**로 파생한다.
-  * MEMBER에 배치 조회를 추가한다: `MemberQueryService.findDisplaysByIds(Set<Long> ids) → Map<Long, MemberDisplay>` (`MemberDisplay{memberId, nickname, verified}`).
+  * MEMBER에 배치 조회를 추가한다: `MemberQueryService.findDisplaysByIds(Set<Long> ids) → Map<Long, MemberDisplay>` (`MemberDisplay{memberId, nickname, verified, profileImageUrl}`).
   * `verified`는 VERIFIED-PERFORMER의 `isVerified`를 MEMBER 협력으로 묶어 채운다(피드 목록에서도 뱃지 노출).
 * **fetch join을 쓰지 않는 이유(명시)**:
   1. 도메인 경계상 `Post`에 `Member` 연관 매핑이 없다(작성자는 원시 Long). fetch join 대상 자체가 존재하지 않는다.
@@ -99,20 +99,24 @@ com.back.domain.feed
 * 타임라인: id 기준 keyset. `WHERE deletedAt IS NULL AND (cursor==null OR id < cursor) ORDER BY id DESC LIMIT size+1`.
   * `size+1`째 존재 여부로 `nextCursor`(마지막 항목 id) 계산. 없으면 `nextCursor=null`(끝).
   * 기본 `size`는 STATUTE 구현 시 확정(예: 20), 상한 둔다.
+* 팔로잉(`scope=FOLLOWING`): `FollowService.findFolloweeIds`가 준 회원들의 글만 같은 순서와 커서로 읽는다. 내 글과 탈퇴를 신청한 회원의 글은 들어가지 않는다.
+  * 번호를 배열 하나로 넘기고, 회원마다 최신 글을 한 쪽만큼씩 뽑아 합친다(`cross join lateral`). 인덱스는 `idx_feed_post_author`(V13)다.
+  * `author_id = any(...)`로 한 번에 거르면 안 된다. 글 50만 건으로 재 보니, 오래전에 글을 쓴 사람만 팔로우하면 전체를 끝까지 읽어 60ms가 걸리고 글이 늘수록 느려진다. 지금 방식은 팔로우가 1000명이고 모두 활발할 때 14ms, 나머지는 1ms 아래다.
+  * 팔로우한 회원과 글은 같은 시점으로 읽는다(REPEATABLE_READ).
 * 댓글 목록: id 기준 keyset, **오래된순**. `WHERE deletedAt IS NULL AND postId=? AND (cursor==null OR id > cursor) ORDER BY id ASC LIMIT size+1`.
 
 ---
 
 ## 7. API (초안)
 
-모두 인증 필요(principal = memberId). 경로 접두사 `/api/feed`.
+모두 인증 필요(principal = memberId). 경로 접두사 `/api/v1/feed`(2026-12-30 변경).
 
 ### 7.1 게시글
 
 * `POST /posts` : 작성. body `{content}`. → `PostResponse`.
-* `GET /posts?cursor=&size=` : 타임라인(커서, 최신순). → `{items:[PostResponse], nextCursor}`.
+* `GET /posts?scope=&cursor=&size=` : 타임라인(커서, 최신순). `scope`는 `ALL`(기본)이나 `FOLLOWING`. → `{items:[PostResponse], nextCursor}`.
 * `GET /posts/{id}` : 단건. 삭제/없음이면 `POST_NOT_FOUND`. → `PostResponse`.
-* `PUT /posts/{id}` : 수정(작성자만, 아니면 403). body `{content}`. → `PostResponse`.
+* `PUT /posts/{id}` : 수정(작성자만, 아니면 403). body `{content}`. → `PostResponse`. 응답의 `updatedAt`은 이번 수정 시각이다.
 * `DELETE /posts/{id}` : 삭제(작성자 또는 ADMIN). soft delete. → 성공.
 
 ### 7.2 댓글
@@ -129,9 +133,11 @@ com.back.domain.feed
 
 ### 7.4 응답 DTO
 
-* `PostResponse`: `id, author{id, nickname, verified}, content, likeCount, commentCount, likedByMe, createdAt, updatedAt`.
-* `CommentResponse`: `id, postId, author{id, nickname, verified}, content, likeCount, likedByMe, createdAt`.
+* `PostResponse`: `id, author{id, nickname, verified, profileImageUrl}, content, likeCount, commentCount, likedByMe, createdAt, updatedAt`.
+* `CommentResponse`: `id, postId, author{id, nickname, verified, profileImageUrl}, content, likeCount, likedByMe, createdAt`.
 * 커서 목록 래퍼: `{items, nextCursor}` (nextCursor=null이면 끝).
+* `updatedAt`이 `createdAt`과 다르면 고친 글이다. 화면은 이것으로 "수정됨"을 표시한다.
+* 공개 응답(`/api/v1/public/feed/posts`)의 작성자는 닉네임과 배지뿐이다. 프로필 이미지는 싣지 않는다.
 
 ---
 
@@ -180,7 +186,7 @@ com.back.domain.feed
 
 새 홈의 게시글 위젯(최신글·인기글 탭)이 소비한다. 공개 규칙은 DOMAIN-NOTICE-STATUTE §6을 따른다.
 
-* 접두사 `/api/public/feed/posts`. **목록만** 연다.
+* 접두사 `/api/v1/public/feed/posts`. **목록만** 연다.
   * 단건 상세를 공개하지 않는 이유: 홈에서 카드를 누르면 인증 경로의 상세로 가고 거기서 로그인을 요구하는 것이 의도된 동선이다. 상세까지 공개하면 그 동선이 사라진다.
   * 작성·수정·삭제·좋아요·댓글은 전부 인증 경로에 그대로 있다.
 * `GET /?sort=LATEST|POPULAR&page=&size=` → `PageResponse<PublicPostSummary>`
@@ -190,6 +196,6 @@ com.back.domain.feed
 * **인기글은 커서가 아니라 오프셋 페이징이다.** 정렬 키가 `id`가 아니라 집계값이라 keyset이 성립하지 않는다. 인증 경로의 커서 타임라인(§6)은 최신순 그대로 두고 건드리지 않았다.
 * `PublicPostSummary`: `id, author{nickname, verified}, content, likeCount, commentCount, createdAt`
   * `likedByMe` 없음 — 비인증 경로에서는 보는 사람을 모르므로 계산할 수 없고, 있어서도 안 되는 값이다.
-  * `author`는 `PublicMemberDisplay`(회원 id 없음), `updatedAt`도 담지 않는다.
+  * `author`는 `PublicMemberDisplay`(프로필을 공개한 인증 연주자만 회원 id가 있음), `updatedAt`도 담지 않는다.
   * 게시글에는 제목이 없다(`content`만). 홈 위젯의 한 줄 표시는 FE가 잘라 쓴다.
 * 목록 `size` 기본 20 / 최대 50. 빈 목록일 때 카운트 배치 조회에 `in ()`을 던지지 않도록 서비스에서 가드한다.

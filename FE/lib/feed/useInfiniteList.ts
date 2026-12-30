@@ -9,16 +9,17 @@ import type { CursorPage } from '@/lib/feed/types';
  * sentinel(ref)이 화면에 들어오면 다음 페이지를 로드한다(로딩 중·끝이면 가드).
  * setItems는 낙관적 좋아요 등 외부 항목 갱신에 쓴다.
  */
-export function useInfiniteList<T extends { id: number }>(
-  fetchPage: (cursor: number | null) => Promise<CursorPage<T> | null>,
+export function useInfiniteList<T extends { id: number }, C = number>(
+  fetchPage: (cursor: C | null) => Promise<CursorPage<T, C> | null>,
 ) {
   const [items, setItems] = useState<T[]>([]);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<C | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 첫 페이지가 도착했는지. 목록 화면이 빈 상태를 언제 보여줄지 판단하는 데 쓴다.
   const [loaded, setLoaded] = useState(false);
   const observerRef = useRef<IntersectionObserver | null>(null);
+  const sentinelElRef = useRef<HTMLDivElement | null>(null);
 
   // 옵저버 콜백이 읽을 최신 값(재구독 없이).
   //
@@ -30,16 +31,21 @@ export function useInfiniteList<T extends { id: number }>(
   //
   // 그래서 렌더나 이펙트 타이밍에 기대지 않고, 상태를 바꾸는 바로 그 자리에서
   // 함께 갱신한다. (렌더 중 ref 쓰기는 eslint `react-hooks/refs`가 막는다.)
-  const stateRef = useRef({ isLoading: false, nextCursor: null as number | null, loaded: false });
+  const stateRef = useRef({ isLoading: false, nextCursor: null as C | null, loaded: false });
 
-  const load = useCallback(async (cursor: number | null, isFirst: boolean) => {
+  // reset 전에 시작한 읽기의 결과를 버리기 위한 번호.
+  const generationRef = useRef(0);
+
+  const load = useCallback(async (cursor: C | null, isFirst: boolean) => {
+    const generation = generationRef.current;
     stateRef.current.isLoading = true;
     setIsLoading(true);
+    setError(null);
     const page = await fetchPage(cursor);
+    if (generation !== generationRef.current) return;
     stateRef.current.isLoading = false;
     setIsLoading(false);
     if (!page) { setError('목록을 불러오지 못했습니다.'); return; }
-    setError(null);
     stateRef.current.nextCursor = page.nextCursor;
     setNextCursor(page.nextCursor);
     setItems((prev) => (isFirst ? page.items : mergeCursorPage({ items: prev, nextCursor: cursor }, page).items));
@@ -70,6 +76,7 @@ export function useInfiniteList<T extends { id: number }>(
   const sentinelRef = useCallback((el: HTMLDivElement | null) => {
     observerRef.current?.disconnect();
     observerRef.current = null;
+    sentinelElRef.current = el;
     if (!el) return;
     const obs = new IntersectionObserver((entries) => {
       const s = stateRef.current;
@@ -82,5 +89,25 @@ export function useInfiniteList<T extends { id: number }>(
     observerRef.current = obs;
   }, []);
 
-  return { items, setItems, isLoading, error, loaded, hasMore: nextCursor !== null, sentinelRef };
+  /** 실패한 쪽을 다시 읽는다. 첫 쪽이 실패했으면 처음부터, 아니면 이미 받은 항목을 두고 이어서 읽는다. */
+  const retry = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.isLoading) void load(s.nextCursor, !s.loaded);
+  }, [load]);
+
+  /** 새로 읽은 첫 쪽으로 목록을 처음부터 다시 시작한다. 읽는 중이던 다음 쪽은 버린다. */
+  const reset = useCallback((page: CursorPage<T, C>) => {
+    generationRef.current += 1;
+    stateRef.current = { isLoading: false, nextCursor: page.nextCursor, loaded: true };
+    setItems(page.items);
+    setNextCursor(page.nextCursor);
+    setIsLoading(false);
+    setError(null);
+    setLoaded(true);
+    // 끝 표시가 계속 화면 안에 있으면 관찰자가 다시 알리지 않는다. 다시 관찰해 지금 상태를 한 번 받는다.
+    const el = sentinelElRef.current;
+    if (el) { observerRef.current?.unobserve(el); observerRef.current?.observe(el); }
+  }, []);
+
+  return { retry, reset, items, setItems, isLoading, error, loaded, hasMore: nextCursor !== null, sentinelRef };
 }

@@ -2,11 +2,11 @@ package com.back.domain.feed.service;
 
 import com.back.domain.feed.dto.response.CommentResponse;
 import com.back.domain.feed.dto.request.CreateCommentRequest;
-import com.back.domain.feed.dto.CursorPage;
+import com.back.global.common.CursorPage;
 import com.back.domain.feed.entity.Comment;
 import com.back.domain.feed.repository.CommentLikeRepository;
 import com.back.domain.feed.repository.CommentRepository;
-import com.back.domain.feed.repository.IdCount;
+import com.back.domain.feed.repository.LikeSummary;
 import com.back.domain.feed.repository.PostRepository;
 import com.back.domain.member.dto.MemberDisplay;
 import com.back.domain.member.service.MemberQueryService;
@@ -15,6 +15,7 @@ import com.back.global.exception.ErrorCode;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -36,11 +37,11 @@ public class FeedCommentService {
         requireActivePost(postId);
         Comment saved = commentRepository.save(Comment.create(postId, authorId, request.content()));
         MemberDisplay author = memberQueryService.findDisplaysByIds(Set.of(authorId)).get(authorId);
-        return toResponse(saved, author, 0L, false);
+        return toResponse(saved, author, LikeSummary.none());
     }
 
     @Transactional(readOnly = true)
-    public CursorPage<CommentResponse> getComments(Long viewerId, Long postId, Long cursor,
+    public CursorPage<CommentResponse, Long> getComments(Long viewerId, Long postId, Long cursor,
             int size) {
         requireActivePost(postId);
         List<Comment> comments =
@@ -54,14 +55,12 @@ public class FeedCommentService {
         Set<Long> authorIds = page.stream().map(Comment::getAuthorId).collect(Collectors.toSet());
 
         Map<Long, MemberDisplay> authors = memberQueryService.findDisplaysByIds(authorIds);
-        Map<Long, Long> likeCounts = commentLikeRepository.countByCommentIds(commentIds).stream()
-                .collect(Collectors.toMap(IdCount::getId, IdCount::getCount));
-        Set<Long> likedIds =
-                Set.copyOf(commentLikeRepository.findLikedCommentIds(viewerId, commentIds));
+        Map<Long, LikeSummary> likes = commentLikeRepository.summarize(viewerId, commentIds).stream()
+                .collect(Collectors.toMap(LikeSummary::id, Function.identity()));
 
         List<CommentResponse> items = page.stream()
                 .map(c -> toResponse(c, authors.get(c.getAuthorId()),
-                        likeCounts.getOrDefault(c.getId(), 0L), likedIds.contains(c.getId())))
+                        likes.getOrDefault(c.getId(), LikeSummary.none())))
                 .toList();
         Long nextCursor = hasNext ? page.get(page.size() - 1).getId() : null;
         return new CursorPage<>(items, nextCursor);
@@ -83,9 +82,8 @@ public class FeedCommentService {
         }
     }
 
-    private CommentResponse toResponse(Comment comment, MemberDisplay author, long likeCount,
-            boolean likedByMe) {
+    private CommentResponse toResponse(Comment comment, MemberDisplay author, LikeSummary likes) {
         return new CommentResponse(comment.getId(), comment.getPostId(), author,
-                comment.getContent(), likeCount, likedByMe, comment.getCreatedAt());
+                comment.getContent(), likes.count(), likes.likedByMe(), comment.getCreatedAt());
     }
 }

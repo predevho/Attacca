@@ -63,7 +63,7 @@ class FeedPublicControllerTest {
         savePost("첫 글");
         savePost("나중 글");
 
-        mockMvc.perform(get("/api/public/feed/posts"))
+        mockMvc.perform(get("/api/v1/public/feed/posts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.content[0].content").value("나중 글"))
@@ -75,7 +75,7 @@ class FeedPublicControllerTest {
         Post p = savePost("글");
         like(p, 12345L);
 
-        String json = mockMvc.perform(get("/api/public/feed/posts"))
+        String json = mockMvc.perform(get("/api/v1/public/feed/posts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].author.nickname").value("글쓴이"))
                 .andExpect(jsonPath("$.data.content[0].author.verified").value(false))
@@ -94,7 +94,7 @@ class FeedPublicControllerTest {
         like(p, 1002L);
         comment(p, "댓글1");
 
-        mockMvc.perform(get("/api/public/feed/posts"))
+        mockMvc.perform(get("/api/v1/public/feed/posts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].likeCount").value(2))
                 .andExpect(jsonPath("$.data.content[0].commentCount").value(1));
@@ -114,7 +114,7 @@ class FeedPublicControllerTest {
         like(middle, 4L);
         comment(middle, "c");
 
-        mockMvc.perform(get("/api/public/feed/posts").param("sort", "POPULAR"))
+        mockMvc.perform(get("/api/v1/public/feed/posts").param("sort", "POPULAR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].content").value("인기 글"))
                 .andExpect(jsonPath("$.data.content[1].content").value("보통 글"))
@@ -139,7 +139,7 @@ class FeedPublicControllerTest {
         removed.delete();
         postRepository.saveAndFlush(removed);
 
-        mockMvc.perform(get("/api/public/feed/posts"))
+        mockMvc.perform(get("/api/v1/public/feed/posts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].content").value("살아있음"))
@@ -149,7 +149,7 @@ class FeedPublicControllerTest {
     @Test
     void 글이_없어도_빈_목록을_준다() throws Exception {
         // 빈 id 목록으로 in () 을 던지면 일부 DB에서 문법 오류가 난다 — 그 회귀.
-        mockMvc.perform(get("/api/public/feed/posts"))
+        mockMvc.perform(get("/api/v1/public/feed/posts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content.length()").value(0))
                 .andExpect(jsonPath("$.data.totalElements").value(0));
@@ -157,14 +157,14 @@ class FeedPublicControllerTest {
 
     @Test
     void sort를_소문자로_보내면_400_01() throws Exception {
-        mockMvc.perform(get("/api/public/feed/posts").param("sort", "popular"))
+        mockMvc.perform(get("/api/v1/public/feed/posts").param("sort", "popular"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.resultCode").value("400-01"));
     }
 
     @Test
     void 공개_경로에는_쓰기가_없다() throws Exception {
-        mockMvc.perform(post("/api/public/feed/posts")
+        mockMvc.perform(post("/api/v1/public/feed/posts")
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("$.error.resultCode").value("405-01"));
