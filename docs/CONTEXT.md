@@ -7,7 +7,8 @@
 ## 현재 상태
 
 * **시스템 아키텍처 정본**: `docs/system-architecture.md`. 새 구성(EC2 블루/그린, RabbitMQ, Redis, RDS PostgreSQL 17, S3+CloudFront, Vercel, 별도 모니터링 서버)의 코드와 설정을 만들었고 PC에서 시험했다. **실제 AWS에는 아직 만들지 않았고 배포한 적이 없다.** 옛 운영 환경은 내렸다.
-* **다음 할 일**: 사용자의 승인이 필요한 일만 남았다(`main`에 합치기, AWS 생성, 비밀값, DNS). 순서는 `docs/DEPLOY.md`의 "처음 만들기"다.
+* **다음 할 일**: `docs/DEPLOY.md`의 "처음 만들기"를 진행 중이다. 3단계(상태 버킷, GitHub 역할·환경·Secrets)까지 끝났다. 다음은 4단계 비밀값이다. 서버와 DB는 아직 없다.
+* **브랜치**: 작업 브랜치 → `develop` → `main`(운영). 규칙은 `CLAUDE.md`의 "브랜치"다.
 * **인증 핵심**: 브라우저 인증 쿠키는 HttpOnly다. 기기별 `sid`와 교체되는 서명 refresh를 쓰고, 요청마다 세션과 회원을 확인한다(`DOMAIN-COMMON-STATUTE.md` §4). 일반 API는 Vercel BFF가 access cookie를 Bearer로 변환한다.
 * **채팅·배포**: 채팅은 RabbitMQ가 전달하고 접속 상태는 Redis에 있어 백엔드를 여러 대 켤 수 있다. 배포 중에는 두 버전이 함께 뜨므로 DB 변경은 이전 버전에서도 동작해야 한다.
 * **파일 저장**: 브라우저가 S3에 직접 올린다(`DOMAIN-COMMON-STATUTE.md` §7). 로컬과 테스트는 SeaweedFS를 쓴다.
