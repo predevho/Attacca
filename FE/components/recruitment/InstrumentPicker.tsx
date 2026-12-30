@@ -13,7 +13,7 @@ export function InstrumentPicker({
         const on = selected.includes(o.code);
         return (
           <button key={o.code} type="button" aria-pressed={on} onClick={() => onToggle(o.code)}
-            className={`rounded-full px-3 py-1 text-sm ${on ? 'bg-brand text-on-brand' : 'bg-surface-muted text-ink-muted'}`}>
+            className={`min-h-11 rounded-full px-4 text-sm ${on ? 'border border-ink bg-ink font-semibold text-paper' : 'border border-line text-ink'}`}>
             {o.label}
           </button>
         );

@@ -1,17 +1,19 @@
 package com.back.domain.recruitment.entity;
 
+import static com.back.support.TestRecruitment.details;
+import com.back.domain.recruitment.entity.RecruitmentPart;
+import static com.back.support.TestRecruitment.parts;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.back.domain.member.entity.Instrument;
 import java.time.LocalDateTime;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class RecruitmentPostingTest {
 
     private RecruitmentPosting posting(LocalDateTime deadline) {
-        return RecruitmentPosting.create(1L, "첼로 구합니다", "정기연주회 단원 모집",
-                Set.of(Instrument.CELLO, Instrument.VIOLA), 2, "서울 강남", "회당 5만원", deadline);
+        return RecruitmentPosting.create(1L,
+                details("첼로 구합니다", parts(2, Instrument.CELLO, Instrument.VIOLA), deadline));
     }
 
     @Test
@@ -20,8 +22,8 @@ class RecruitmentPostingTest {
 
         assertThat(p.getStatus()).isEqualTo(RecruitmentStatus.OPEN);
         assertThat(p.getAuthorId()).isEqualTo(1L);
-        assertThat(p.getInstruments()).containsExactlyInAnyOrder(Instrument.CELLO, Instrument.VIOLA);
-        assertThat(p.getRecruitCount()).isEqualTo(2);
+        assertThat(p.getParts()).extracting(RecruitmentPart::getInstrument).containsExactlyInAnyOrder(Instrument.CELLO, Instrument.VIOLA);
+        assertThat(p.getParts()).extracting(RecruitmentPart::getHeadcount).containsOnly(2);
         assertThat(p.isDeleted()).isFalse();
     }
 
@@ -29,11 +31,15 @@ class RecruitmentPostingTest {
     void edit는_본문을_전체교체한다() {
         RecruitmentPosting p = posting(LocalDateTime.now().plusDays(7));
 
-        p.edit("바이올린 구함", "바뀐 설명", Set.of(Instrument.VIOLIN), 1, "부산", "무보수", null);
+        p.edit(new RecruitmentDetails("바이올린 구함", "바뀐 설명", parts(1, Instrument.VIOLIN),
+                "26", null, PayType.UNPAID, null, null));
 
         assertThat(p.getTitle()).isEqualTo("바이올린 구함");
-        assertThat(p.getInstruments()).containsExactly(Instrument.VIOLIN);
-        assertThat(p.getRecruitCount()).isEqualTo(1);
+        assertThat(p.getRegionCode()).isEqualTo("26");
+        assertThat(p.getPayType()).isEqualTo(PayType.UNPAID);
+        assertThat(p.getFee()).isNull();
+        assertThat(p.getParts()).extracting(RecruitmentPart::getInstrument).containsExactly(Instrument.VIOLIN);
+        assertThat(p.getParts()).extracting(RecruitmentPart::getHeadcount).containsOnly(1);
         assertThat(p.getDeadline()).isNull();
     }
 

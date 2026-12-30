@@ -8,7 +8,7 @@ const cookieStore = {
   delete: vi.fn((n: string) => { delete jar[n]; }),
   get: (n: string) => (n in jar ? { value: jar[n] } : undefined),
 };
-vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore, headers: async () => new Headers() }));
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,7 +21,7 @@ describe('BFF 구인 지원 라우트', () => {
     const f = okFetch(); vi.stubGlobal('fetch', f);
     const { POST } = await import('@/app/api/bff/recruitments/[id]/applications/route');
     await POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ message: '지원합니다' }) }), { params: Promise.resolve({ id: '7' }) });
-    expect(String(f.mock.calls[0][0])).toContain('/api/recruitments/7/applications');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/recruitments/7/applications');
     expect((f.mock.calls[0][1] as RequestInit).method).toBe('POST');
   });
 
@@ -31,7 +31,7 @@ describe('BFF 구인 지원 라우트', () => {
     const { GET } = await import('@/app/api/bff/recruitments/[id]/applications/route');
     await GET(new Request('http://x/api/bff/recruitments/7/applications?page=1'), { params: Promise.resolve({ id: '7' }) });
     const url = String(f.mock.calls[0][0]);
-    expect(url).toContain('/api/recruitments/7/applications');
+    expect(url).toContain('/api/v1/recruitments/7/applications');
     expect(url).toContain('page=1');
   });
 
@@ -40,7 +40,14 @@ describe('BFF 구인 지원 라우트', () => {
     vi.stubGlobal('fetch', f);
     const { GET } = await import('@/app/api/bff/recruitments/applications/me/route');
     await GET(new Request('http://x/api/bff/recruitments/applications/me?page=0'));
-    expect(String(f.mock.calls[0][0])).toContain('/api/recruitments/applications/me');
+    expect(String(f.mock.calls[0][0])).toContain('/api/v1/recruitments/applications/me');
+  });
+
+  it('GET 이 공고의 내 지원은 공고별 applications/me 경로', async () => {
+    const f = okFetch(); vi.stubGlobal('fetch', f);
+    const { GET } = await import('@/app/api/bff/recruitments/[id]/applications/me/route');
+    await GET(new Request('http://x'), { params: Promise.resolve({ id: '7' }) });
+    expect(String(f.mock.calls[0][0])).toMatch(/\/api\/v1\/recruitments\/7\/applications\/me$/);
   });
 
   it('accept/reject/withdraw는 각 BE 경로에 POST', async () => {
@@ -48,9 +55,18 @@ describe('BFF 구인 지원 라우트', () => {
       const f = okFetch(); vi.stubGlobal('fetch', f);
       const { POST } = await import(`@/app/api/bff/recruitments/applications/[aid]/${action}/route`);
       await POST(new Request('http://x', { method: 'POST' }), { params: Promise.resolve({ aid: '3' }) });
-      expect(String(f.mock.calls[0][0])).toContain(`/api/recruitments/applications/3/${action}`);
+      expect(String(f.mock.calls[0][0])).toContain(`/api/v1/recruitments/applications/3/${action}`);
       expect((f.mock.calls[0][1] as RequestInit).method).toBe('POST');
       vi.unstubAllGlobals();
     }
+  });
+
+  it('cancel은 취소 사유를 담아 BE cancel 경로에 POST', async () => {
+    const f = okFetch(); vi.stubGlobal('fetch', f);
+    const { POST } = await import('@/app/api/bff/recruitments/applications/[aid]/cancel/route');
+    const body = JSON.stringify({ reason: '일정이 겹쳤습니다' });
+    await POST(new Request('http://x', { method: 'POST', body }), { params: Promise.resolve({ aid: '3' }) });
+    expect(String(f.mock.calls[0][0])).toMatch(/\/api\/v1\/recruitments\/applications\/3\/cancel$/);
+    expect(f.mock.calls[0][1]).toMatchObject({ method: 'POST', body });
   });
 });

@@ -1,23 +1,22 @@
 package com.back.domain.recruitment.entity;
 
+import java.util.Optional;
+import java.util.Map;
+import java.util.List;
+import java.util.ArrayList;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.CascadeType;
 import com.back.domain.member.entity.Instrument;
 import com.back.global.common.BaseEntity;
-import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
-import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
-import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -43,20 +42,22 @@ public class RecruitmentPosting extends BaseEntity {
     @Column(length = 2000)
     private String description;
 
-    /** 모집 파트(다중). 비어있지 않게 저장한다(검증은 요청 DTO에서). */
-    @ElementCollection(fetch = FetchType.LAZY)
-    @CollectionTable(name = "recruitment_posting_instrument",
-            joinColumns = @JoinColumn(name = "posting_id"))
-    @Enumerated(EnumType.STRING)
-    @Column(name = "instrument", length = 20)
+    /** 모집하는 악기들. 비어 있지 않게 저장한다(검증은 요청 DTO에서). */
+    @OneToMany(mappedBy = "posting", cascade = CascadeType.ALL, orphanRemoval = true)
     @BatchSize(size = 100)
-    private Set<Instrument> instruments = new LinkedHashSet<>();
+    private List<RecruitmentPart> parts = new ArrayList<>();
 
-    /** 모집 인원. 미기재 허용. */
-    private Integer recruitCount;
+    /** 활동 지역({@link Region}). 지역을 고르게 하기 전의 공고는 null이다. */
+    @Column(length = 10)
+    private String regionCode;
 
     @Column(length = 200)
     private String location;
+
+    /** 지역처럼 옛 공고는 null이다. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private PayType payType;
 
     @Column(length = 200)
     private String fee;
@@ -70,42 +71,38 @@ public class RecruitmentPosting extends BaseEntity {
 
     private LocalDateTime deletedAt;
 
-    private RecruitmentPosting(Long authorId, String title, String description,
-            Collection<Instrument> instruments, Integer recruitCount, String location, String fee,
-            LocalDateTime deadline) {
+    private RecruitmentPosting(Long authorId, RecruitmentDetails details) {
         this.authorId = authorId;
-        this.title = title;
-        this.description = description;
-        if (instruments != null) {
-            this.instruments.addAll(instruments);
-        }
-        this.recruitCount = recruitCount;
-        this.location = location;
-        this.fee = fee;
-        this.deadline = deadline;
         this.status = RecruitmentStatus.OPEN;
+        edit(details);
     }
 
-    public static RecruitmentPosting create(Long authorId, String title, String description,
-            Set<Instrument> instruments, Integer recruitCount, String location, String fee,
-            LocalDateTime deadline) {
-        return new RecruitmentPosting(authorId, title, description, instruments, recruitCount,
-                location, fee, deadline);
+    public static RecruitmentPosting create(Long authorId, RecruitmentDetails details) {
+        return new RecruitmentPosting(authorId, details);
     }
 
-    /** 본문 필드를 전체 교체한다(PUT 시맨틱). 작성자·상태·삭제는 바꾸지 않는다. */
-    public void edit(String title, String description, Set<Instrument> instruments,
-            Integer recruitCount, String location, String fee, LocalDateTime deadline) {
-        this.title = title;
-        this.description = description;
-        this.instruments.clear();
-        if (instruments != null) {
-            this.instruments.addAll(instruments);
-        }
-        this.recruitCount = recruitCount;
-        this.location = location;
-        this.fee = fee;
-        this.deadline = deadline;
+    /** 공고 내용을 전체 교체한다(PUT 시맨틱). 작성자·상태·삭제는 바꾸지 않는다. */
+    public void edit(RecruitmentDetails details) {
+        this.title = details.title();
+        this.description = details.description();
+        this.regionCode = details.regionCode();
+        this.location = details.location();
+        this.payType = details.payType();
+        this.fee = details.fee();
+        this.deadline = details.deadline();
+        replaceParts(details.headcounts());
+    }
+
+    /** 남는 악기의 행은 그대로 두고 인원만 바꾼다. 지우고 다시 넣으면 유니크 제약에 걸린다. */
+    private void replaceParts(Map<Instrument, Integer> headcounts) {
+        parts.removeIf(part -> !headcounts.containsKey(part.getInstrument()));
+        headcounts.forEach((instrument, headcount) -> findPart(instrument).ifPresentOrElse(
+                part -> part.changeHeadcount(headcount),
+                () -> parts.add(new RecruitmentPart(this, instrument, headcount))));
+    }
+
+    public Optional<RecruitmentPart> findPart(Instrument instrument) {
+        return parts.stream().filter(part -> part.getInstrument() == instrument).findFirst();
     }
 
     public void close() {
