@@ -24,7 +24,7 @@
 
 ### 1. PC 준비
 
-aws CLI, Session Manager 플러그인, Terraform 1.15, Docker, `jq`가 필요하다. **5단계에서 요금이 시작되므로 그 전에 모두 설치한다.** 이 문서의 명령은 저장소의 맨 위 폴더에서 Git Bash로 실행한다. 루트가 아닌 IAM 관리자로 `aws login --profile <관리자 프로필>`을 실행해 브라우저로 로그인한다. 액세스 키는 만들지 않는다. `aws sts get-caller-identity`로 계정이 맞는지 확인한다.
+aws CLI, Session Manager 플러그인, Terraform 1.15, Docker, `jq`가 필요하다. **5단계에서 요금이 시작되므로 그 전에 모두 설치한다.** 이 문서의 명령은 저장소의 맨 위 폴더에서 Git Bash(맥은 터미널)로 실행한다. 루트가 아닌 IAM 관리자로 `aws login --profile <관리자 프로필>`을 실행해 브라우저로 로그인한다. 액세스 키는 만들지 않는다. `aws sts get-caller-identity`로 계정이 맞는지 확인한다.
 
 ```bash
 export AWS_PROFILE=<관리자 프로필>
