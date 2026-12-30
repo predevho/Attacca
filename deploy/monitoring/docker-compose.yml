@@ -1,0 +1,82 @@
+# 모니터링 서버(EC2 t3.micro). deploy/monitoring/up.sh가 쓴다.
+# 앱 서버가 지표는 9090, 로그는 3100으로 보낸다. 두 포트는 보안 그룹이 앱 서버에게만 연다.
+
+name: attacca-monitoring
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "3"}
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    mem_limit: 320m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=5GB
+      - --web.enable-remote-write-receiver
+    ports: ["9090:9090"]
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - ${STATE_DIR:?}/targets:/etc/prometheus-targets:ro
+      - prometheus-data:/prometheus
+    logging: *logging
+
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["-config.file=/etc/loki/loki.yml"]
+    ports: ["3100:3100"]
+    volumes:
+      - ./loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    restart: unless-stopped
+    mem_limit: 320m
+    # 밖에 열지 않는다. SSM 포트 전달로 접속한다(docs/DEPLOY.md).
+    ports: ["127.0.0.1:3000:3000"]
+    env_file:
+      - path: ${STATE_DIR:?}/monitoring.env
+        format: raw
+    environment:
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_LANGUAGE: ko-KR
+      AWS_REGION: ap-northeast-2
+    volumes:
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/alerting:/etc/grafana/provisioning/alerting:ro
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    logging: *logging
+
+  # 회원과 같은 길로 API에 접속해 보고, 인증서가 언제 끝나는지 본다.
+  blackbox:
+    image: prom/blackbox-exporter:v0.30.0
+    restart: unless-stopped
+    mem_limit: 48m
+    logging: *logging
+
+  # 이 서버의 메모리와 디스크
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
+    mem_limit: 48m
+    command: ["--path.rootfs=/host", "--collector.disable-defaults", "--collector.meminfo", "--collector.filesystem", "--collector.vmstat", "--collector.cpu", "--collector.filesystem.fs-types-exclude=^(tmpfs|overlay|squashfs|proc|sysfs|devtmpfs|cgroup2?|nsfs|autofs|mqueue|tracefs|debugfs)$$"]
+    volumes: ["/:/host:ro"]
+    logging: *logging
+
+volumes:
+  prometheus-data:
+  loki-data:
+  grafana-data:
