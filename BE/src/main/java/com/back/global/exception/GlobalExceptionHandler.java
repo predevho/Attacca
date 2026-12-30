@@ -9,10 +9,9 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import org.springframework.web.multipart.MaxUploadSizeExceededException;
-import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -29,6 +28,18 @@ public class GlobalExceptionHandler {
         log.warn("BusinessException: code={}, message={}", errorCode.getCode(), e.getMessage());
         return ResponseEntity.status(errorCode.getStatus())
                 .body(ApiResponse.error(errorCode, e.getMessage()));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolation(DataIntegrityViolationException e) {
+        ErrorCode errorCode = ConstraintErrors.find(e).orElse(ErrorCode.INTERNAL_SERVER_ERROR);
+        if (errorCode == ErrorCode.INTERNAL_SERVER_ERROR) {
+            log.error("DB 제약 위반", e);
+        } else {
+            log.warn("동시 요청이 유니크 제약에 걸림: {}", errorCode.getCode());
+        }
+        return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.error(errorCode));
     }
 
     // 매칭되는 핸들러가 없는 모든 URL(정적 리소스 포함, 앱 전역)에 대해 Spring이 던지는 예외.
@@ -72,26 +83,6 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleHttpMessageNotReadable(HttpMessageNotReadableException e) {
         ErrorCode errorCode = ErrorCode.INVALID_INPUT_VALUE;
         log.warn("HttpMessageNotReadableException: {}", e.getMessage());
-        return ResponseEntity.status(errorCode.getStatus())
-                .body(ApiResponse.error(errorCode));
-    }
-
-    // multipart 필수 파트 누락.
-    @ExceptionHandler(MissingServletRequestPartException.class)
-    public ResponseEntity<ApiResponse<Void>> handleMissingServletRequestPart(MissingServletRequestPartException e) {
-        ErrorCode errorCode = ErrorCode.INVALID_INPUT_VALUE;
-        log.warn("MissingServletRequestPartException: part={}", e.getRequestPartName());
-        return ResponseEntity.status(errorCode.getStatus())
-                .body(ApiResponse.error(errorCode));
-    }
-
-    // servlet multipart 제한을 넘으면 컨트롤러 진입 전에 예외가 난다.
-    // 첨부 정책 오류와 같은 코드로 내려야 프런트가 파일 입력 근처에 일관되게 표시할 수 있다.
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<ApiResponse<Void>> handleMaxUploadSizeExceededException(
-            MaxUploadSizeExceededException e) {
-        ErrorCode errorCode = ErrorCode.ATTACHMENT_TOO_LARGE;
-        log.warn("MaxUploadSizeExceededException: maxUploadSize={}", e.getMaxUploadSize());
         return ResponseEntity.status(errorCode.getStatus())
                 .body(ApiResponse.error(errorCode));
     }

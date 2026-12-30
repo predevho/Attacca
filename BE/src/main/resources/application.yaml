@@ -1,12 +1,15 @@
 spring:
   application:
     name: attacca
+  task:
+    scheduling:
+      pool:
+        size: 3 # 오래 걸리는 파일 정리와 메일 발송이 1분마다 하는 채팅 로그인 점검을 미루지 않게 한다
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 50MB
+      enabled: false   # 파일은 브라우저가 저장소에 직접 올린다
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/attacca}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/attacca}
     username: ${DB_USERNAME:attacca}
     password: ${DB_PASSWORD:attacca-local}
   jpa:
@@ -22,41 +25,84 @@ spring:
       port: ${REDIS_PORT:6379}
       timeout: 2s
       connect-timeout: 2s
+  mail:
+    # 비워 두면 메일을 보내지 않고, 가입과 비밀번호 재설정은 503으로 답한다.
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      # 인증 정보가 있으면 암호화한 연결만 쓴다. 로컬 Mailpit만 둘 다 끈다.
+      mail.smtp.auth: ${MAIL_AUTH:false}
+      mail.smtp.starttls.required: ${MAIL_AUTH:false}
+      mail.smtp.starttls.enable: ${MAIL_AUTH:false}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
   flyway:
     enabled: ${FLYWAY_ENABLED:true}
-    # 이미 테이블이 있는 DB(=ddl-auto:update로 만들어진 기존 로컬/개발 DB)에서는
-    # V1 베이스라인을 "적용된 것으로" 표시하고 그 다음 버전부터 실행한다.
-    baseline-on-migrate: true
-    baseline-version: 1
+    # Flyway 기록이 없는데 테이블이 있으면 다른 곳의 DB에 붙은 것이다. 덮어쓰지 않고 기동을 멈춘다.
+    baseline-on-migrate: false
 
 management:
+  server:
+    # 헬스체크와 지표는 다른 포트로만 답한다. Nginx는 8080만 넘기므로 밖에서 닿지 않는다.
+    port: ${MANAGEMENT_PORT:9000}
   endpoints:
     web:
       exposure:
-        # 헬스체크만 연다. 나머지(env·beans·heapdump 등)는 노출하지 않는다.
-        include: health
+        # 나머지(env·beans·heapdump 등)는 노출하지 않는다.
+        include: health,prometheus
   endpoint:
     health:
       show-details: never
+  health:
+    mail:
+      enabled: false   # 메일 서버가 멈췄다고 서버를 내리지 않는다
 
 app:
+  mail:
+    from: ${MAIL_FROM:}
+    site-url: ${SITE_URL:http://localhost:3000}
+  email-code:
+    # 서버 전체에서 용도(가입, 재설정)마다 보내는 최대 메일 수. 메일 서비스의 한도보다 작게 둔다.
+    max-per-minute: ${EMAIL_CODE_MAX_PER_MINUTE:20}
+    max-per-hour: ${EMAIL_CODE_MAX_PER_HOUR:200}
+  withdrawal:
+    # 탈퇴 기한이 지난 회원의 개인정보를 지우는 시각(한국 시간). 매시간 5분.
+    cron: ${WITHDRAWAL_CRON:0 5 * * * *}
+  notification:
+    # 기다리는 알림 메일을 보내는 주기
+    mail-cron: ${NOTIFICATION_MAIL_CRON:*/10 * * * * *}
+    # 90일 지난 알림을 지우는 시각(한국 시간)
+    cleanup-cron: ${NOTIFICATION_CLEANUP_CRON:0 30 4 * * *}
+  report:
+    # 신고가 들어오면 알릴 Discord 웹훅 주소. 비우면 알리지 않는다. 주소를 아는 사람은 누구나 글을 쓸 수 있으므로 커밋하지 않는다.
+    discord-webhook-url: ${REPORT_DISCORD_WEBHOOK_URL:}
   admin:
     # 기동 시 ADMIN으로 올릴 loginId(쉼표 구분). 첫 어드민을 만드는 유일한 경로다
     # (DOMAIN-MEMBER-STATUTE §4.1). 올리기만 하고 내리지는 않는다.
     # 비워 두면 아무 일도 하지 않는다. 값은 커밋하지 않는다.
     bootstrap-login-ids: ${ADMIN_LOGIN_IDS:}
+  chat-broker:
+    # 서버들이 채팅을 서로 전달하는 RabbitMQ(STOMP)
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_STOMP_PORT:61613}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
   auth:
-    # refresh 세션 저장소. 테스트는 in-memory로 바꿔 Redis 없이 돈다.
-    token-store: ${TOKEN_STORE:redis}
+    session:
+      web:
+        idle: 7d   # 재발급할 때마다 이만큼 늘어난다
+        max: 14d   # 계속 써도 로그인한 때부터 여기까지다
   ws:
     # WS 핸드셰이크 허용 origin. 채팅은 브라우저가 BE에 직접 붙으므로(BFF를 안 거침)
     # 이 값이 실제 접근 통제다. 운영에서는 FE origin으로 좁힐 것.
     allowed-origins: ${WS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001}
 
 jwt:
-  secret: ${JWT_SECRET:local-dev-secret-please-change-in-real-environment-0123456789}
+  secret: ${JWT_SECRET:}                 # 필수. 없으면 기동하지 않는다
   access-token-expiry: 1800000       # 30분 (ms)
-  refresh-token-expiry: 1209600000   # 14일 (ms)
 
 oauth:
   kakao:
@@ -66,16 +112,13 @@ oauth:
     user-info-uri: https://kapi.kakao.com/v2/user/me
 
 storage:
-  type: ${STORAGE_TYPE:local}          # local | s3
-  local:
-    root-dir: ${STORAGE_LOCAL_ROOT:./uploads}
-    base-url: ${STORAGE_LOCAL_BASE_URL:http://localhost:8080/files}
-  s3:
-    bucket: ${S3_BUCKET:}
-    region: ${S3_REGION:ap-northeast-2}
-    access-key: ${AWS_ACCESS_KEY_ID:}
-    secret-key: ${AWS_SECRET_ACCESS_KEY:}
-    base-url: ${S3_BASE_URL:}          # CloudFront/R2 교체 지점
+  bucket: ${S3_BUCKET:}                 # 필수. 없으면 기동하지 않는다
+  region: ${S3_REGION:ap-northeast-2}
+  public-base-url: ${FILES_BASE_URL:}   # 필수. 파일을 여는 주소(CloudFront)
+  # 아래 셋은 로컬의 S3 호환 서버에만 쓴다. 운영은 EC2의 IAM 역할로 접근한다.
+  endpoint: ${S3_ENDPOINT:}
+  access-key: ${S3_ACCESS_KEY:}
+  secret-key: ${S3_SECRET_KEY:}
   temporary-cleanup:
     cron: ${STORAGE_TEMPORARY_CLEANUP_CRON:0 15 * * * *}
     retention: ${STORAGE_TEMPORARY_CLEANUP_RETENTION:PT24H}
