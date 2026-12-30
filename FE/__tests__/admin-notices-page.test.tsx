@@ -57,6 +57,7 @@ describe('AdminNoticesPage', () => {
     render(<AdminNoticesPage />);
 
     expect(await screen.findByRole('status')).toHaveTextContent('불러오는 중...');
+    await waitFor(() => expect(resolveList).toBeDefined()); // 신원 확인 뒤에 목록을 요청한다
     resolveList?.({ ok: true, data: { content: [] } });
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
   });

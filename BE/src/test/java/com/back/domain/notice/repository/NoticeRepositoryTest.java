@@ -73,7 +73,7 @@ class NoticeRepositoryTest {
         repository.save(notice("날짜없음", null, false));
 
         List<Notice> scheduled = repository
-                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAsc(
+                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAscIdAsc(
                         from, to, page())
                 .getContent();
 
@@ -89,7 +89,7 @@ class NoticeRepositoryTest {
         repository.save(notice("경계-끝", to, false));
 
         List<Notice> scheduled = repository
-                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAsc(
+                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAscIdAsc(
                         from, to, page())
                 .getContent();
 
@@ -106,7 +106,7 @@ class NoticeRepositoryTest {
         repository.saveAndFlush(removed);
 
         List<Notice> scheduled = repository
-                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAsc(
+                .findByDeletedAtIsNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtAscIdAsc(
                         from, to, page())
                 .getContent();
 

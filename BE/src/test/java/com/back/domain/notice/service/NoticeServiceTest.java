@@ -2,8 +2,15 @@ package com.back.domain.notice.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
+import com.back.global.storage.metadata.FileMetadata;
+import com.back.global.storage.metadata.AttachmentState;
+import java.util.UUID;
+import com.back.support.TestFiles;
+import com.back.support.FakeFileStorage;
 import com.back.domain.member.entity.Member;
+import com.back.domain.member.repository.MemberProfileRepository;
 import com.back.domain.member.repository.MemberRepository;
 import com.back.domain.member.service.MemberQueryService;
 import com.back.domain.notice.dto.request.NoticeRequest;
@@ -17,45 +24,37 @@ import com.back.domain.verifiedperformer.service.VerifiedPerformerService;
 import com.back.global.common.PageResponse;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
-import com.back.global.storage.attachment.AttachmentFilePolicy;
 import com.back.global.storage.metadata.FileMetadataRepository;
 import com.back.global.storage.FileService;
-import com.back.global.storage.adapter.FileStorage;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
+import com.back.support.TestVerification;
 import java.time.LocalDateTime;
-import java.util.HashMap;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.web.multipart.MultipartFile;
 
 @DataJpaTest
 class NoticeServiceTest {
 
     @Autowired NoticeRepository noticeRepository;
     @Autowired MemberRepository memberRepository;
+    @Autowired MemberProfileRepository memberProfileRepository;
     @Autowired VerificationApplicationRepository verificationApplicationRepository;
     @Autowired FileMetadataRepository fileMetadataRepository;
 
     private NoticeFacade service;
-    private FakeFileStorage storage;
     private Long adminId;
 
     @BeforeEach
     void setUp() {
         VerifiedPerformerService verifiedPerformerService =
-                new VerifiedPerformerService(verificationApplicationRepository);
+                TestVerification.service(verificationApplicationRepository, memberRepository);
         MemberQueryService memberQueryService =
-                new MemberQueryService(memberRepository, verifiedPerformerService);
-        storage = new FakeFileStorage();
-        FileService fileService = new FileService(storage, fileMetadataRepository,
-                new AttachmentFilePolicy());
+                new MemberQueryService(memberRepository, memberProfileRepository,
+                verifiedPerformerService, mock(FileService.class));
+        FileService fileService = new FileService(new FakeFileStorage(), fileMetadataRepository);
         NoticeResponseAssembler responseAssembler = new NoticeResponseAssembler(memberQueryService, fileService);
         service = new NoticeFacade(
                 new NoticeCommandService(noticeRepository, responseAssembler, fileService),
@@ -241,56 +240,35 @@ class NoticeServiceTest {
     }
 
     @Test
-    void 커버_이미지를_올리면_URL이_생기고_교체하면_옛파일이_지워진다() {
+    void 커버_이미지를_올리면_URL이_생기고_교체해도_옛파일은_바로_지우지_않는다() {
         Long id = service.register(adminId, request(NoticeType.NOTICE, "공지", null, false)).id();
 
         NoticeResponse first = service.updateCover(adminId, id, image("a.png"));
         assertThat(first.coverImageUrl()).isNotNull();
-        assertThat(storage.stored).hasSize(1);
 
         NoticeResponse second = service.updateCover(adminId, id, image("b.png"));
         assertThat(second.coverImageUrl()).isNotEqualTo(first.coverImageUrl());
-        assertThat(storage.stored).hasSize(1); // 옛 파일 제거됨
+        assertThat(fileMetadataRepository.findAll()).extracting(FileMetadata::getState)
+                .containsExactlyInAnyOrder(AttachmentState.DELETING, AttachmentState.ATTACHED); // 정리 작업이 나중에 지운다
     }
 
     @Test
     void 이미지가_아니면_INVALID_FILE() {
         Long id = service.register(adminId, request(NoticeType.NOTICE, "공지", null, false)).id();
-        MockMultipartFile text = new MockMultipartFile("file", "a.txt", "text/plain",
-                "hi".getBytes(StandardCharsets.UTF_8));
+        Long pdf = uploaded("a.pdf", "application/pdf");
 
-        assertThatThrownBy(() -> service.updateCover(adminId, id, text))
+        assertThatThrownBy(() -> service.updateCover(adminId, id, pdf))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(t -> assertThat(errorOf(t)).isEqualTo(ErrorCode.INVALID_FILE));
     }
 
-    private MockMultipartFile image(String name) {
-        return new MockMultipartFile("file", name, "image/png",
-                name.getBytes(StandardCharsets.UTF_8));
+    private Long image(String name) {
+        return uploaded(name, "image/png");
     }
 
-    static class FakeFileStorage implements FileStorage {
-        final Map<String, byte[]> stored = new HashMap<>();
-
-        @Override
-        public String upload(String key, InputStream content, long size, String contentType) {
-            try {
-                stored.put(key, content.readAllBytes());
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-            return key;
-        }
-
-        @Override
-        public void delete(String key) {
-            stored.remove(key);
-        }
-
-        @Override
-        public String getUrl(String key) {
-            return "http://fake/" + key;
-        }
+    private Long uploaded( String name, String contentType) {
+        return fileMetadataRepository.save(TestFiles.temporary("files/" + UUID.randomUUID(), name, contentType,
+                10L, adminId)).getId();
     }
 
     /** 기존 공지 서비스 계약을 유지해 두 서비스의 회귀를 같은 시나리오로 검증한다. */
@@ -311,8 +289,8 @@ class NoticeServiceTest {
             command.deleteNotice(id);
         }
 
-        NoticeResponse updateCover(Long adminId, Long id, MultipartFile file) {
-            return command.updateCover(adminId, id, file);
+        NoticeResponse updateCover(Long adminId, Long id, Long uploadId) {
+            return command.updateCover(adminId, id, uploadId);
         }
 
         NoticeResponse getAdminNotice(Long id) {
