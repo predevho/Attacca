@@ -1,0 +1,11 @@
+# 시험할 때만 더한다. 가짜 앱에는 지표 수집기가 필요 없다.
+services:
+  alloy:
+    image: registry:3
+    entrypoint: ["sleep", "infinity"]
+    command: !reset null
+
+  # 시험용 인증서 발급 기관. 도메인을 실제로 확인하지는 않는다.
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest
+    environment: {PEBBLE_VA_ALWAYS_VALID: "1", PEBBLE_VA_NOSLEEP: "1"}
