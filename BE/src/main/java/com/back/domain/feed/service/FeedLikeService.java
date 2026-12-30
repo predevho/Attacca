@@ -50,8 +50,9 @@ public class FeedLikeService {
     }
 
     private void requireActiveComment(Long commentId) {
-        if (commentRepository.findByIdAndDeletedAtIsNull(commentId).isEmpty()) {
-            throw new BusinessException(ErrorCode.COMMENT_NOT_FOUND);
-        }
+        // 글을 지워도 댓글 행은 남으므로 글도 함께 확인한다.
+        commentRepository.findByIdAndDeletedAtIsNull(commentId)
+                .flatMap(comment -> postRepository.findByIdAndDeletedAtIsNull(comment.getPostId()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
     }
 }
