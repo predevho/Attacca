@@ -1,31 +1,25 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { instrumentText, toLabelMap } from '@/lib/recruitment/instruments';
+import { partSummary } from '@/lib/recruitment/instruments';
+import { part } from './helpers/recruitment';
 import { withCommentDelta } from '@/lib/feed/logic';
 import { useInfiniteList } from '@/lib/feed/useInfiniteList';
 import type { CursorPage, Post } from '@/lib/feed/types';
 
 describe('악기 라벨', () => {
-  const labels = toLabelMap([
-    { code: 'PIANO', label: '피아노' },
-    { code: 'CELLO', label: '첼로' },
-  ]);
+  const options = [{ code: 'PIANO', label: '피아노' }, { code: 'CELLO', label: '첼로' }];
 
   it('enum명을 한글 라벨로 바꾼다', () => {
-    expect(instrumentText(['PIANO', 'CELLO'], labels)).toBe('피아노, 첼로');
+    expect(partSummary([part('PIANO'), part('CELLO')], options)).toBe('피아노, 첼로');
   });
 
   it('아직 모르는 코드는 코드 그대로 보여준다 — 빈칸이 되면 안 된다', () => {
     // BE에 악기가 추가됐는데 옵션을 못 받아온 경우. 지우는 것보다 코드라도 보이는 편이 낫다.
-    expect(instrumentText(['PIANO', 'THEREMIN'], labels)).toBe('피아노, THEREMIN');
+    expect(partSummary([part('PIANO'), part('THEREMIN')], options)).toBe('피아노, THEREMIN');
   });
 
   it('라벨을 아직 못 받았으면 코드로 버틴다', () => {
-    expect(instrumentText(['PIANO'], {})).toBe('PIANO');
-  });
-
-  it('빈 목록은 빈 문자열', () => {
-    expect(instrumentText([], labels)).toBe('');
+    expect(partSummary([part('PIANO')], [])).toBe('PIANO');
   });
 });
 

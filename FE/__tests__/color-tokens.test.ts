@@ -39,6 +39,17 @@ describe('색 토큰', () => {
     expect(tokenNamesIn(darkBlock())).toEqual(expected);
   });
 
+  it('시스템 다크와 다크는 값까지 같다', () => {
+    const values = (block: string) => [...block.matchAll(/--[a-z0-9-]+: #[0-9a-f]{6}/gi)].map((m) => m[0]).sort();
+    const start = css.indexOf("[data-theme='system'] {");
+    expect(values(css.slice(start, css.indexOf('}', start)))).toEqual(values(darkBlock()));
+  });
+
+  it('라이트 테마는 색을 따로 정의하지 않는다 — :root 값만 대비 검사를 받기 때문이다', () => {
+    const light = [...css.matchAll(/\[data-theme='light'\]\s*\{([^}]*)\}/g)].map((m) => m[1]).join('');
+    expect(light).not.toMatch(/--[a-z]/);
+  });
+
   it('테마 무관 예외는 실제로 다크에서 재정의하지 않는다', () => {
     // 목록에만 적어 두고 다크에도 값을 넣으면 예외가 예외가 아니게 된다.
     for (const name of Object.keys(THEME_INVARIANT)) {

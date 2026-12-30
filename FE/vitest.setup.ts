@@ -39,3 +39,27 @@ const ioRegistry = {
 
 (globalThis as unknown as { __io: typeof ioRegistry }).__io = ioRegistry;
 (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = MockIntersectionObserver;
+
+// jsdom에는 화면 배치가 없어 크기 변화가 일어나지 않는다. 붙일 때 한 번 부르는 것만 흉내 낸다.
+class MockResizeObserver {
+  callback: ResizeObserverCallback;
+  constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+  observe() { this.callback([], this as unknown as ResizeObserver); }
+  unobserve() {}
+  disconnect() {}
+}
+(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = MockResizeObserver;
+
+// jsdom의 <dialog>에는 showModal과 close가 없다. 초점 가두기와 Esc는 브라우저가 하는 일이라 여기서 흉내 내지 않는다.
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() {
+    this.removeAttribute('open');
+    this.dispatchEvent(new Event('close'));
+  };
+}
+
+if (typeof URL.createObjectURL !== 'function') {
+  URL.createObjectURL = () => 'blob:preview';
+  URL.revokeObjectURL = () => {};
+}

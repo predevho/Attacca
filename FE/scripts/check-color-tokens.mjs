@@ -21,7 +21,8 @@ function walk(dir, out = []) {
 }
 
 function allowedFor(file) {
-  return ALLOWED.find((a) => file.endsWith(a.file))?.classes ?? [];
+  const posixPath = file.replaceAll('\\', '/'); // Windows 경로 구분자
+  return ALLOWED.find((a) => posixPath.endsWith(a.file))?.classes ?? [];
 }
 
 const problems = [];
