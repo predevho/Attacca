@@ -6,8 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestLogin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +33,7 @@ class MemberSearchControllerTest {
     @Autowired
     private MemberRepository memberRepository;
     @Autowired
-    private JwtProvider jwtProvider;
+    private TestLogin testLogin;
 
     private String bearer;
     private Long meId;
@@ -44,7 +43,7 @@ class MemberSearchControllerTest {
         Member me = memberRepository.save(
                 Member.createLocal("searcher", "pw", "searcher@attacca.com", "찾는사람"));
         meId = me.getId();
-        bearer = "Bearer " + jwtProvider.createAccessToken(meId, Role.USER);
+        bearer = "Bearer " + testLogin.accessToken(meId);
 
         memberRepository.save(Member.createLocal("hayoon", "pw", "hayoon@attacca.com", "정하윤"));
         memberRepository.save(Member.createLocal("hayoon2", "pw", "hayoon2@attacca.com", "김하윤"));
@@ -88,7 +87,7 @@ class MemberSearchControllerTest {
     void 탈퇴_회원은_빠진다() throws Exception {
         Member gone = memberRepository.save(
                 Member.createLocal("gone", "pw", "gone@attacca.com", "떠난하윤"));
-        gone.withdraw();
+        gone.erase();
         memberRepository.saveAndFlush(gone);
 
         mockMvc.perform(get("/api/members/search").param("q", "하윤").header("Authorization", bearer))
@@ -114,5 +113,16 @@ class MemberSearchControllerTest {
     void 비로그인은_접근할_수_없다() throws Exception {
         mockMvc.perform(get("/api/members/search").param("q", "하윤"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void 퍼센트와_밑줄은_그_글자로만_찾는다() throws Exception {
+        memberRepository.save(Member.createLocal("under", "pw", "under@attacca.com", "첼로__둘"));
+
+        mockMvc.perform(get("/api/members/search").param("q", "__").header("Authorization", bearer))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].nickname").value("첼로__둘"));
+        mockMvc.perform(get("/api/members/search").param("q", "%%").header("Authorization", bearer))
+                .andExpect(jsonPath("$.data.length()").value(0));
     }
 }

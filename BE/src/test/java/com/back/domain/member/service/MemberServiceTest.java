@@ -12,8 +12,8 @@ import com.back.domain.member.repository.MemberRepository;
 import com.back.global.exception.BusinessException;
 import com.back.global.exception.ErrorCode;
 import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProperties;
 import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestTokens;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,19 +30,22 @@ class MemberServiceTest {
     @Autowired
     private com.back.domain.member.repository.MemberConsentRepository consentRepository;
 
+    @Autowired
+    private com.back.domain.verifiedperformer.repository.NicknameChangeRequestRepository nicknameChangeRequestRepository;
+
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
-    private final JwtProvider jwtProvider = new JwtProvider(new JwtProperties(
-            "test-secret-key-that-is-long-enough-for-hs256-0123456789", 1800000L, 1209600000L));
-    private final com.back.global.security.session.InMemoryRefreshSessionStore tokenStore =
-            new com.back.global.security.session.InMemoryRefreshSessionStore(java.time.Duration.ofDays(14));
+    private final JwtProvider jwtProvider = TestTokens.jwtProvider();
     private final com.back.global.security.token.TokenIssuer tokenIssuer =
-            new com.back.global.security.token.TokenIssuer(jwtProvider, tokenStore);
+            TestTokens.issuer();
     private MemberService memberService;
 
     @BeforeEach
     void setUp() {
-        memberService = new MemberService(memberRepository, passwordEncoder, tokenIssuer,
-                new MemberConsentService(consentRepository));
+        memberService = new MemberService(memberRepository, TestTokens.emailCodes(), passwordEncoder,
+                new LoginPasswordVerifier(memberRepository, passwordEncoder, TestTokens.passwordAttempts()),
+                new MemberLogin(jwtProvider, tokenIssuer, java.time.Clock.systemDefaultZone()),
+                new MemberConsentService(consentRepository),
+                com.back.support.TestVerification.nicknames(memberRepository, nicknameChangeRequestRepository));
     }
 
     @Test
@@ -88,7 +91,7 @@ class MemberServiceTest {
     void login_validCredentials_returnsTokens() {
         memberService.signup(new SignupRequest("jazzman", "raw-password", "user@attacca.com", "재즈맨", true, true));
 
-        TokenPairResponse tokens = memberService.login(new LoginRequest("jazzman", "raw-password"));
+        TokenPairResponse tokens = memberService.login(new LoginRequest("jazzman", "raw-password"), null);
 
         assertThat(tokens.accessToken()).isNotBlank();
         assertThat(tokens.refreshSession()).isNotBlank();
@@ -97,7 +100,7 @@ class MemberServiceTest {
 
     @Test
     void login_unknownLoginId_throwsLoginFailed() {
-        assertThatThrownBy(() -> memberService.login(new LoginRequest("nobody", "raw-password")))
+        assertThatThrownBy(() -> memberService.login(new LoginRequest("nobody", "raw-password"), null))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LOGIN_FAILED);
     }
@@ -106,7 +109,7 @@ class MemberServiceTest {
     void login_socialOnlyMember_cannotLoginByLoginId_throwsLoginFailed() {
         memberRepository.save(Member.createSocial("social@attacca.com", "소셜러"));
         // 소셜 전용 회원은 loginId 가 없으므로 loginId/password 로그인 경로로는 인증할 수 없다
-        assertThatThrownBy(() -> memberService.login(new LoginRequest("social@attacca.com", "raw-password")))
+        assertThatThrownBy(() -> memberService.login(new LoginRequest("social@attacca.com", "raw-password"), null))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LOGIN_FAILED);
     }
@@ -114,8 +117,40 @@ class MemberServiceTest {
     @Test
     void login_wrongPassword_throwsLoginFailed() {
         memberService.signup(new SignupRequest("jazzman", "correct-password", "user@attacca.com", "재즈맨", true, true));
-        assertThatThrownBy(() -> memberService.login(new LoginRequest("jazzman", "wrong-pw")))
+        assertThatThrownBy(() -> memberService.login(new LoginRequest("jazzman", "wrong-pw"), null))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LOGIN_FAILED);
+    }
+
+    @Test
+    void 이메일과_닉네임은_대소문자만_달라도_중복이다() {
+        memberRepository.save(Member.createLocal("firstuser", "x", "kim@attacca.com", "Kim"));
+
+        assertThatThrownBy(() -> memberService.signup(
+                new SignupRequest("seconduser", "raw-password", "KIM@Attacca.com", "다른이름", true, true)))
+                .extracting("errorCode").isEqualTo(ErrorCode.EMAIL_ALREADY_EXISTS);
+        assertThatThrownBy(() -> memberService.signup(
+                new SignupRequest("seconduser", "raw-password", "b@attacca.com", "kIM", true, true)))
+                .extracting("errorCode").isEqualTo(ErrorCode.NICKNAME_ALREADY_EXISTS);
+    }
+
+    @Test
+    void 이메일은_소문자로_닉네임은_쓴_모양대로_저장한다() {
+        // 뒤 닉네임은 자모로 풀어쓴 "한글"이다. 맥에서 붙여 넣으면 이렇게 들어온다.
+        memberService.signup(new SignupRequest("firstuser", "raw-password", "Kim@Attacca.COM",
+                " Kim\u1112\u1161\u11ab\u1100\u1173\u11af ", true, true));
+
+        Member stored = memberRepository.findByLoginId("firstuser").orElseThrow();
+        assertThat(stored.getEmail()).isEqualTo("kim@attacca.com");
+        assertThat(stored.getNickname()).isEqualTo("Kim한글");
+    }
+
+    @Test
+    void 아이디를_대문자로_써도_로그인된다() {
+        memberService.signup(
+                new SignupRequest("jazzman_1", "raw-password", "user@attacca.com", "재즈맨", true, true));
+
+        assertThat(memberService.login(new LoginRequest("Jazzman_1", "raw-password"), null).accessToken())
+                .isNotBlank();
     }
 }

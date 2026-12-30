@@ -6,8 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.back.domain.member.entity.Member;
 import com.back.domain.member.repository.MemberRepository;
-import com.back.global.security.Role;
-import com.back.global.security.jwt.JwtProvider;
+import com.back.support.TestLogin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +27,7 @@ class MemberIdentityControllerTest {
     @Autowired
     private MemberRepository memberRepository;
     @Autowired
-    private JwtProvider jwtProvider;
+    private TestLogin testLogin;
 
     private String bearer;
     private Long memberId;
@@ -38,7 +37,7 @@ class MemberIdentityControllerTest {
         Member member = memberRepository.save(
                 Member.createLocal("iduser", "pw", "id@attacca.com", "신원유저"));
         memberId = member.getId();
-        bearer = "Bearer " + jwtProvider.createAccessToken(memberId, Role.USER);
+        bearer = "Bearer " + testLogin.accessToken(memberId);
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.back.domain.member.service;
 
 import com.back.domain.member.entity.Member;
+import com.back.domain.member.entity.MemberIdentity;
+import com.back.domain.member.repository.LoginCredential;
 import com.back.domain.member.repository.MemberRepository;
 import com.back.global.security.Role;
 import java.util.List;
@@ -26,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li><b>모든 승격을 로그로 남긴다.</b> 권한이 조용히 올라가는 일이 없어야 한다.</li>
  * </ul>
  *
- * <p>승격 후에는 다시 로그인해야 한다 — access 토큰(30분)에 role이 박혀 있다.
+ * <p>권한은 요청마다 DB에서 읽으므로 승격은 바로 적용된다.
  */
 @Component
 @Slf4j
@@ -56,7 +58,7 @@ public class AdminBootstrap implements ApplicationRunner {
     public void promoteAll() {
         // 환경변수는 사람이 손으로 적는다. "a, ,b" 같은 값이 들어온다.
         List<String> targets = loginIds.stream()
-                .map(String::trim)
+                .map(MemberIdentity::loginId)
                 .filter(id -> !id.isEmpty())
                 .toList();
         if (targets.isEmpty()) {
@@ -64,7 +66,9 @@ public class AdminBootstrap implements ApplicationRunner {
         }
 
         for (String loginId : targets) {
-            memberRepository.findByLoginId(loginId).ifPresentOrElse(
+            // 회원 행을 잠그고 다시 본다. 그 사이 탈퇴를 신청했으면 올리지 않는다.
+            memberRepository.findCredential(loginId).map(LoginCredential::memberId)
+                    .flatMap(memberRepository::lockActive).ifPresentOrElse(
                     this::promoteIfNeeded,
                     () -> log.warn("어드민 부트스트랩: loginId '{}' 회원이 없어 건너뛴다. "
                             + "가입한 뒤 다시 띄우면 올라간다.", loginId));
@@ -76,7 +80,6 @@ public class AdminBootstrap implements ApplicationRunner {
             return;
         }
         member.promoteToAdmin();
-        log.warn("어드민 부트스트랩: '{}'(id={}) 를 ADMIN 으로 올렸다. "
-                + "본인은 다시 로그인해야 반영된다.", member.getLoginId(), member.getId());
+        log.warn("어드민 부트스트랩: '{}'(id={}) 를 ADMIN 으로 올렸다.", member.getLoginId(), member.getId());
     }
 }

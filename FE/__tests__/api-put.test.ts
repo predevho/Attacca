@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { postBffForm, putBff, putBffForm } from '@/lib/api';
+import { putBff } from '@/lib/api';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -20,36 +20,5 @@ describe('client put helpers', () => {
     expect(init.method).toBe('PUT');
     expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');
     expect(JSON.parse(init.body as string)).toEqual({ instruments: ['VIOLIN'], bio: 'hi' });
-  });
-
-  it('putBffForm은 FormData를 content-type 없이 PUT한다', async () => {
-    const fetchMock = vi.fn(async (_url?: RequestInfo | URL, _init?: RequestInit) => json({ ok: true, data: { profileImageUrl: 'u' }, message: null }));
-    vi.stubGlobal('fetch', fetchMock);
-    const fd = new FormData();
-    fd.append('file', new Blob(['x'], { type: 'image/png' }), 'a.png');
-
-    const res = await putBffForm('/api/bff/me/profile/image', fd);
-
-    expect(res.ok).toBe(true);
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.method).toBe('PUT');
-    expect(init.body).toBe(fd);
-    expect(init.headers).toBeUndefined();
-  });
-
-  it('postBffForm은 FormData를 content-type 없이 POST한다', async () => {
-    const fetchMock = vi.fn(async (_url?: RequestInfo | URL, _init?: RequestInit) =>
-      json({ ok: true, data: { attachmentId: 1 }, message: null }));
-    vi.stubGlobal('fetch', fetchMock);
-    const fd = new FormData();
-    fd.append('file', new Blob(['x'], { type: 'application/pdf' }), 'score.pdf');
-
-    const res = await postBffForm('/api/bff/files/attachments', fd);
-
-    expect(res.ok).toBe(true);
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.method).toBe('POST');
-    expect(init.body).toBe(fd);
-    expect(init.headers).toBeUndefined();
   });
 });

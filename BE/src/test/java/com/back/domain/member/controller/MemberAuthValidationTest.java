@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.back.domain.member.repository.MemberRepository;
+import com.back.support.TestMail;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +38,9 @@ class MemberAuthValidationTest {
     private MockMvc mockMvc;
 
     @Autowired
+    private TestMail mail;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -46,7 +50,7 @@ class MemberAuthValidationTest {
             throws Exception {
         // 동의는 이 테스트의 관심사가 아니다(§3.4 전용 테스트가 따로 있다). 항상 참으로 둔다.
         return objectMapper.writeValueAsString(Map.of(
-                "loginId", loginId, "password", password, "email", email, "nickname", nickname,
+                "loginId", loginId, "password", password, "emailTicket", mail.signupTicket(email), "nickname", nickname,
                 "agreedTerms", true, "agreedPrivacy", true));
     }
 
@@ -74,9 +78,10 @@ class MemberAuthValidationTest {
             "han글    | goodpassword | a@attacca.com | 닉네임 | 아이디에 한글",
             "gooduser | short7c      | a@attacca.com | 닉네임 | 비밀번호가 8자 미만",
             "gooduser | with space12 | a@attacca.com | 닉네임 | 비밀번호에 공백",
-            "gooduser | goodpassword | not-an-email  | 닉네임 | 이메일 형식이 아님",
             "gooduser | goodpassword | a@attacca.com | 한     | 닉네임이 2자 미만",
             "gooduser | goodpassword | a@attacca.com | '  '   | 닉네임이 공백뿐",
+            "gooduser | goodpassword | a@attacca.com | '한 '  | 공백을 빼면 한 글자",
+            "gooduser | goodpassword | a@attacca.com | \u1112\u1161\u11ab | 자모를 합치면 한 글자",
     })
     void rejectsInvalidInput(String loginId, String password, String email, String nickname,
             String why) throws Exception {
@@ -86,7 +91,7 @@ class MemberAuthValidationTest {
     @Test
     @DisplayName("닉네임 앞뒤 공백은 다듬어 저장한다")
     void trimsNickname() throws Exception {
-        // MySQL 기본 collation은 후행 공백을 무시한다. 서버가 다듬지 않으면
+        // 뒤에 공백만 붙은 닉네임은 화면에서 같아 보인다. 서버가 다듬지 않으면
         // "홍길동"과 "홍길동 "이 같은 값으로 비교돼 유니크 제약이 의도와 다르게 걸린다.
         mockMvc.perform(post("/api/auth/signup")
                         .contentType(MediaType.APPLICATION_JSON)

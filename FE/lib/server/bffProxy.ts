@@ -12,7 +12,19 @@ import { authedBeFetch } from '@/lib/server/session';
  * 쿠키를 직접 손대는 라우트들이 응답을 스스로 만들던 것을 여기로 모으되, 그 성질은 유지한다.
  */
 export function bffResultJson(res: BeResult): NextResponse {
-  return NextResponse.json({ ok: res.ok, message: res.message }, { status: res.status || 502 });
+  return NextResponse.json({ ok: res.ok, message: res.message, ...reissueHint(res) }, { status: res.status || 502 });
+}
+
+/** BE 결과를 data까지 담아 BFF 응답으로 만든다. 토큰이 든 결과에는 쓰지 않는다. */
+export function bffDataJson(res: BeResult): NextResponse {
+  return NextResponse.json(
+    { ok: res.ok, data: res.data, message: res.message, ...reissueHint(res) },
+    { status: res.status || 502 },
+  );
+}
+
+function reissueHint({ reissueAs }: BeResult) {
+  return reissueAs === undefined ? {} : { reissueAs };
 }
 
 /**
@@ -20,11 +32,7 @@ export function bffResultJson(res: BeResult): NextResponse {
  * status가 0(BE 연결 실패)이면 502로 응답한다 — 신규 라우트는 이 헬퍼만 사용한다.
  */
 export async function proxyAuthed(path: string, init?: RequestInit): Promise<NextResponse> {
-  const res = await authedBeFetch(await cookies(), path, init);
-  return NextResponse.json(
-    { ok: res.ok, data: res.data, message: res.message },
-    { status: res.status || 502 },
-  );
+  return bffDataJson(await authedBeFetch(await cookies(), path, init));
 }
 
 /**
@@ -34,9 +42,5 @@ export async function proxyAuthed(path: string, init?: RequestInit): Promise<Nex
  * 읽기 전용으로만 쓴다. BE의 /api/public/** 아래에는 쓰기 엔드포인트가 없다.
  */
 export async function proxyPublic(path: string): Promise<NextResponse> {
-  const res = await beFetch(path);
-  return NextResponse.json(
-    { ok: res.ok, data: res.data, message: res.message },
-    { status: res.status || 502 },
-  );
+  return bffDataJson(await beFetch(path));
 }
