@@ -24,7 +24,7 @@
 
 ### 1. PC 준비
 
-aws CLI, Session Manager 플러그인, Terraform 1.15, Docker, `jq`가 필요하다. 이 문서의 명령은 Git Bash에서 실행한다. 루트가 아닌 관리자 계정으로 로그인하고, `aws sts get-caller-identity`로 계정이 맞는지 확인한다.
+aws CLI, Session Manager 플러그인, Terraform 1.15, Docker, `jq`가 필요하다. 이 문서의 명령은 Git Bash에서 실행한다. 루트가 아닌 IAM 관리자로 `aws login --profile <관리자 프로필>`을 실행해 브라우저로 로그인한다. 액세스 키는 만들지 않는다. `aws sts get-caller-identity`로 계정이 맞는지 확인한다.
 
 ```bash
 export AWS_PROFILE=<관리자 프로필>
@@ -42,7 +42,13 @@ terraform init
 terraform apply \
   -var state_bucket_name=<비공개 버킷 이름> \
   -var files_bucket_name=<업로드 파일 버킷 이름> \
-  -var github_repository=predevho/Attacca
+  -var github_repository=<아래에서 확인한 이름>
+```
+
+GitHub는 저장소 이름에 고유 번호를 붙여 AWS에 자신을 알린다(`소유자@번호/이름@번호`). 옛 형식으로 적으면 GitHub Actions가 AWS에 들어가지 못한다. 아래 명령의 결과에서 앞의 `repo:`를 뺀 값을 쓴다.
+
+```bash
+gh api repos/predevho/Attacca/actions/oidc/customization/sub --jq .sub_claim_prefix
 ```
 
 버킷 이름은 전 세계에서 하나뿐이어야 한다. 끝나면 역할 주소 3개가 나온다. 이 폴더의 상태 파일(`terraform.tfstate`)은 PC에만 남는다. 커밋하지 말고 따로 보관한다.

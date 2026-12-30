@@ -14,7 +14,7 @@ variable "files_bucket_name" {
 }
 
 variable "github_repository" {
-  description = "AWS 권한을 줄 GitHub 저장소(소유자/이름)"
+  description = "AWS 권한을 줄 GitHub 저장소. GitHub가 OIDC 토큰에 적는 이름과 같아야 한다. 고유 번호를 붙이는 저장소는 소유자@번호/이름@번호로 적는다(docs/DEPLOY.md 2단계)."
   type        = string
 
   validation {
