@@ -1,18 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { postBffForm } from '@/lib/api';
+import { MAX_FILE_SIZE_BYTES, uploadableType, uploadFile } from '@/lib/uploads/uploadFile';
 
 export const MAX_ATTACHMENT_COUNT = 5;
-export const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024;
-
-const MIME_BY_EXTENSION: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-  pdf: 'application/pdf',
-};
 
 export type PendingAttachment = {
   clientId: string;
@@ -26,8 +17,6 @@ type UploadResult =
   | { ok: true; attachmentIds: number[] }
   | { ok: false };
 
-type UploadResponse = { attachmentId: number; url: string };
-
 let nextClientId = 0;
 
 function fileKey(file: File) {
@@ -35,23 +24,20 @@ function fileKey(file: File) {
 }
 
 function validateFile(file: File): string | null {
-  if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+  if (file.size > MAX_FILE_SIZE_BYTES) {
     return `파일당 최대 10MB까지 첨부할 수 있습니다. (${file.name})`;
   }
 
-  const extension = file.name.split('.').pop()?.toLowerCase();
-  const expectedMime = extension ? MIME_BY_EXTENSION[extension] : undefined;
-  if (!expectedMime || (file.type !== '' && file.type !== expectedMime)) {
-    return 'JPG, PNG, WebP 또는 PDF 파일만 첨부할 수 있습니다.';
-  }
-  return null;
+  if (file.size === 0) return `빈 파일은 첨부할 수 없습니다. (${file.name})`;
+  return uploadableType(file) ? null : 'JPG, PNG, WebP 또는 PDF 파일만 첨부할 수 있습니다.';
 }
 
 /**
  * 게시 전 TEMPORARY 파일만 관리한다. 재시도 때 attachmentId가 있는 항목은 건너뛰어
  * 이미 성공한 업로드를 중복 생성하지 않는다.
+ * 이미 첨부가 있는 글을 고칠 때는 limit에 남은 개수를 넘긴다.
  */
-export function useTemporaryAttachments() {
+export function useTemporaryAttachments(account: number, limit = MAX_ATTACHMENT_COUNT) {
   const [items, setItems] = useState<PendingAttachment[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -68,8 +54,10 @@ export function useTemporaryAttachments() {
         nextError ??= validationError;
         continue;
       }
-      if (next.length >= MAX_ATTACHMENT_COUNT) {
-        nextError ??= `첨부 파일은 최대 ${MAX_ATTACHMENT_COUNT}개까지 추가할 수 있습니다.`;
+      if (next.length >= limit) {
+        nextError ??= limit === MAX_ATTACHMENT_COUNT
+          ? `첨부 파일은 최대 ${MAX_ATTACHMENT_COUNT}개까지 추가할 수 있습니다.`
+          : `이미 첨부한 파일을 합쳐 최대 ${MAX_ATTACHMENT_COUNT}개입니다. ${limit}개까지 더 추가할 수 있습니다.`;
         continue;
       }
       next.push({
@@ -111,11 +99,9 @@ export function useTemporaryAttachments() {
 
       setItems((current) => current.map((candidate) =>
         candidate.clientId === item.clientId ? { ...candidate, status: 'uploading' } : candidate));
-      const form = new FormData();
-      form.append('file', item.file);
-      const response = await postBffForm<UploadResponse>('/api/bff/files/attachments', form);
+      const response = await uploadFile(item.file, account);
 
-      if (!response.ok || response.data?.attachmentId == null) {
+      if (!response.ok || response.data == null) {
         const message = response.message ?? `${item.file.name} 업로드에 실패했습니다. 다시 시도해 주세요.`;
         setItems((current) => current.map((candidate) =>
           candidate.clientId === item.clientId
@@ -128,7 +114,7 @@ export function useTemporaryAttachments() {
 
       const uploaded = {
         ...item,
-        attachmentId: response.data.attachmentId,
+        attachmentId: response.data,
         status: 'ready' as const,
         error: undefined,
       };

@@ -1,27 +1,27 @@
 package com.back.global.storage.adapter;
 
-import java.io.InputStream;
+import java.util.Optional;
 
 /**
- * 파일 바이트 저장소. 논리 key 단위로 저장/삭제/URL 생성만 담당하며 DB를 알지 못한다.
- * key 생성 규칙과 메타데이터 영속화는 {@link FileService}의 책임이다.
+ * 파일 저장소. 파일 내용은 서버를 거치지 않고 브라우저가 직접 올린다. DB는 알지 못한다.
+ *
+ * <p>올린 파일은 먼저 공개하지 않는 자리에 놓이고, {@link #publish}가 확인을 마친 파일만 공개하는 자리로 옮긴다.
+ * 여기서 받는 key는 모두 공개하는 자리의 key다.
  */
 public interface FileStorage {
 
-    /** 주어진 key 위치에 내용을 저장하고 저장된 key를 반환한다. 호출자가 {@code content} 스트림의 소유권을 가지며 닫아야 한다. */
-    String upload(String key, InputStream content, long size, String contentType);
+    /** 이 형식과 크기의 파일만, 짧은 시간 안에 한 번만 올릴 수 있는 주소를 만든다. */
+    UploadTicket issueUpload(String key, String contentType, long size);
 
-    /** key에 해당하는 파일을 삭제한다. 물리 파일이 이미 없어도 예외를 던지지 않는다(멱등). */
+    /** 올라왔지만 아직 공개하지 않은 파일의 실제 크기와 앞부분. 아직 올라오지 않았으면 비어 있다. */
+    Optional<UploadedFile> findUploaded(String key);
+
+    /** 올라온 파일을 공개한다. 여러 번 불러도 결과가 같다. */
+    void publish(String key, String contentType);
+
+    /** 공개한 파일을 지운다. 이미 없어도 예외를 던지지 않는다(멱등). */
     void delete(String key);
 
-    /** key의 공개 접근 URL을 만든다. */
+    /** key의 공개 주소를 만든다. */
     String getUrl(String key);
-
-    /** base-url과 key를 이어 붙인다. base-url 끝의 '/' 유무에 관계없이 결과가 같다. */
-    static String joinUrl(String baseUrl, String key) {
-        String base = baseUrl.endsWith("/")
-                ? baseUrl.substring(0, baseUrl.length() - 1)
-                : baseUrl;
-        return base + "/" + key;
-    }
 }

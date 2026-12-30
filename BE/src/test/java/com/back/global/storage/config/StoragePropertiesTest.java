@@ -1,44 +1,33 @@
 package com.back.global.storage.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.annotation.Configuration;
 
 class StoragePropertiesTest {
 
-    private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withUserConfiguration(TestConfig.class);
-
-    @Test
-    void storage_설정을_바인딩한다() {
-        runner.withPropertyValues(
-                        "storage.type=s3",
-                        "storage.local.root-dir=./uploads",
-                        "storage.local.base-url=http://localhost:8080/files",
-                        "storage.s3.bucket=attacca-bucket",
-                        "storage.s3.region=ap-northeast-2",
-                        "storage.s3.access-key=AK",
-                        "storage.s3.secret-key=SK",
-                        "storage.s3.base-url=https://cdn.attacca.com")
-                .run(context -> {
-                    StorageProperties props = context.getBean(StorageProperties.class);
-
-                    assertThat(props.type()).isEqualTo("s3");
-                    assertThat(props.local().rootDir()).isEqualTo("./uploads");
-                    assertThat(props.local().baseUrl()).isEqualTo("http://localhost:8080/files");
-                    assertThat(props.s3().bucket()).isEqualTo("attacca-bucket");
-                    assertThat(props.s3().region()).isEqualTo("ap-northeast-2");
-                    assertThat(props.s3().accessKey()).isEqualTo("AK");
-                    assertThat(props.s3().secretKey()).isEqualTo("SK");
-                    assertThat(props.s3().baseUrl()).isEqualTo("https://cdn.attacca.com");
-                });
+    private static StorageProperties properties(String bucket, String baseUrl, String endpoint, String accessKey) {
+        return new StorageProperties(bucket, "ap-northeast-2", baseUrl, endpoint, accessKey, accessKey);
     }
 
-    @Configuration
-    @EnableConfigurationProperties(StorageProperties.class)
-    static class TestConfig {
+    @Test
+    void 운영은_키_없이_쓰고_주소_끝의_빗금은_없앤다() {
+        StorageProperties properties = properties("attacca", "https://files.example.com/", "", "");
+
+        assertThat(properties.usesLocalServer()).isFalse();
+        assertThat(properties.publicBaseUrl()).isEqualTo("https://files.example.com");
+    }
+
+    @Test
+    void 버킷이나_공개_주소가_없으면_기동하지_않는다() {
+        assertThatThrownBy(() -> properties("", "https://x", "", "")).hasMessageContaining("S3_BUCKET");
+        assertThatThrownBy(() -> properties("attacca", "", "", "")).hasMessageContaining("FILES_BASE_URL");
+    }
+
+    @Test
+    void 운영_S3에_고정_키를_쓰려_하면_기동하지_않는다() {
+        assertThatThrownBy(() -> properties("attacca", "https://x", "", "AKIA")).hasMessageContaining("S3_ACCESS_KEY");
+        assertThat(properties("attacca", "https://x", "http://localhost:8333", "local").usesLocalServer()).isTrue();
     }
 }

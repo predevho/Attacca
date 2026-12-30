@@ -1,19 +1,30 @@
 package com.back.global.storage.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 /**
- * 파일 저장 설정. {@code type}이 {@code local}이면 로컬 디스크, {@code s3}면 AWS S3를 사용한다.
- * S3 자격증명은 환경변수로 주입한다(커밋 금지).
+ * 파일 저장소 설정.
+ *
+ * @param publicBaseUrl 파일을 여는 주소의 앞부분. 운영에서는 CloudFront 도메인이다.
+ * @param endpoint 로컬과 테스트에서 쓰는 S3 호환 서버의 주소. 운영에서는 비워 두고 AWS S3를 쓴다.
+ * @param accessKey {@code endpoint}를 쓸 때만 필요하다. 운영에서는 키를 두지 않고 EC2의 IAM 역할을 쓴다.
  */
 @ConfigurationProperties(prefix = "storage")
-public record StorageProperties(String type, Local local, S3 s3) {
+public record StorageProperties(String bucket, String region, String publicBaseUrl,
+        String endpoint, String accessKey, String secretKey) {
 
-    /** 로컬 디스크 저장 설정. */
-    public record Local(String rootDir, String baseUrl) {
+    public StorageProperties {
+        Assert.hasText(bucket, "S3_BUCKET을 설정해야 합니다.");
+        Assert.hasText(region, "S3_REGION을 설정해야 합니다.");
+        Assert.hasText(publicBaseUrl, "FILES_BASE_URL을 설정해야 합니다.");
+        Assert.isTrue(StringUtils.hasText(endpoint) || !StringUtils.hasText(accessKey),
+                "운영에서는 S3 접근 키를 쓰지 않습니다. S3_ACCESS_KEY는 S3_ENDPOINT와 함께만 설정합니다.");
+        publicBaseUrl = StringUtils.trimTrailingCharacter(publicBaseUrl, '/');
     }
 
-    /** S3 저장 설정. {@code baseUrl}은 나중에 CDN 도메인으로 교체하는 지점이다. */
-    public record S3(String bucket, String region, String accessKey, String secretKey, String baseUrl) {
+    boolean usesLocalServer() {
+        return StringUtils.hasText(endpoint);
     }
 }
