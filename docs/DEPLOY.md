@@ -75,8 +75,7 @@ gh api repos/predevho/Attacca/actions/oidc/customization/sub --jq .sub_claim_pre
 ```bash
 put_secret() {
   local value; read -rsp "$1: " value; echo
-  VALUE=$value jq -n --arg name "$1" '{Name: $name, Value: env.VALUE, Type: "SecureString", Overwrite: true}' \
-    | aws ssm put-parameter --cli-input-json file:///dev/stdin
+  aws ssm put-parameter --name "$1" --type SecureString --overwrite --value="$value"
 }
 put_secret /attacca/app/secret/JWT_SECRET
 ```
