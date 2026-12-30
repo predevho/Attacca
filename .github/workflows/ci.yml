@@ -54,7 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck -x deploy/*.sh deploy/monitoring/*.sh deploy/test/*.sh infra/init-db.sh
-      - run: bash deploy/test/run.sh
+      # 실제 서버에서도 root로 실행한다(SSM). 인증서 폴더는 root만 읽을 수 있다.
+      - run: sudo bash deploy/test/run.sh
 
   backend:
     needs: changes
