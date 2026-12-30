@@ -1,5 +1,2 @@
-bucket       = "REPLACE_WITH_THE_BOOTSTRAPPED_STATE_BUCKET"
-key          = "attacca/production/terraform.tfstate"
-region       = "ap-northeast-2"
-profile      = "attacca-terraform"
-use_lockfile = true
+# cp backend.hcl.example backend.hcl 후 채운다. GitHub Actions는 Secrets의 TF_STATE_BUCKET을 쓴다.
+bucket = "<infra/bootstrap에서 만든 버킷 이름>"
