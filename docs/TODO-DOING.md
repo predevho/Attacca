@@ -25,7 +25,8 @@
 
 * **인프라** — 저장소 안의 작업은 2026-12-30에 끝났다(`docs/TODO-DONE.md`). 남은 일은 사용자의 승인과 직접 설정이 필요하다. 순서는 `docs/DEPLOY.md`의 "처음 만들기"다.
   * `main`에 합치기, AWS 자원 생성(비용 발생), GitHub 환경·Secrets, 비밀값, 도메인, 메일 서비스, Discord 채널, 외부 접속 확인 서비스.
-  * 2026-12-30: 옛 AWS 자원이 없는 것을 확인하고 상태 버킷, GitHub 역할 3개, GitHub 환경 2개(본인 승인 필요)와 Secrets 5개를 만들었다. `INFRA_ENABLED`와 `DEPLOY_ENABLED`는 켜지 않았다.
+  * 2026-12-30: 옛 AWS 자원이 없는 것을 확인하고 상태 버킷, GitHub 역할 3개, GitHub 환경 2개(본인 승인 필요)와 Secrets 5개를 만들었다. 이후 비밀값 6개를 모두 넣고 `INFRA_ENABLED`를 켰다. `DEPLOY_ENABLED`는 켜지 않았다.
+  * 2026-12-30: 첫 배포 전 QA를 마쳤다. 고친 것과 확인한 것은 `docs/AI-ACTION-LOGS.md`, 미룬 것은 `docs/TODO-BACKLOG.md`에 있다. 다음은 인프라 계획을 사용자가 승인하는 일이다.
   * 만든 뒤 확인할 것: 실제 `t3.small`의 메모리, SSM 배포, CloudWatch 알림 3개, Discord와 메일 수신, 카카오 로그인.
 
 * **UI/UX 개선** — 2026-12-29 시작. Claude와 Codex가 따로 진단하고 토론한 방향으로 진행한다.
