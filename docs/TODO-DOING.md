@@ -8,14 +8,16 @@
   * 끝난 것: `main`에 합치기, 앱 이미지 만들기, AWS 자원 51개, 두 서버의 준비 확인, `attacca` DB와 앱 계정(`infra/init-db.sh`), 필수 비밀값 6개. `INFRA_ENABLED`는 켜져 있고 `DEPLOY_ENABLED`는 없다.
   * 남은 순서
     1. [사용자] 가비아에서 `api`의 A 레코드를 앱 서버 주소로 추가한다. 주소는 아래 명령으로 본다. `www`는 그대로 둔다.
+       * 루트 도메인 `attacca.site`(호스트 `@`)도 Vercel을 가리키게 한다. 값은 Vercel의 Domains 화면에 나오는 것을 쓴다. 2026-12-31 확인 결과 루트에 A 레코드가 없어 화면이 `www`에서만 열리는데, 서버의 채팅 허용 주소와 S3 업로드 허용 주소는 `https://attacca.site`뿐이다. 이대로 배포하면 `www`에서 채팅과 파일 올리기가 막힌다.
+       * Vercel의 Domains에서 `www`는 `attacca.site`로 넘긴다(기존 결정: 주소가 둘이면 로그인 쿠키가 갈라진다). 루트가 열리는 것을 확인한 뒤에 바꾼다.
     2. [사용자] Vercel의 Production 환경변수 `BE_BASE_URL`, `NEXT_PUBLIC_BE_WS_URL`을 바꾼다(값은 `docs/DEPLOY.md` 7단계). 아직 재배포하지 않는다.
-    3. `api.attacca.site`가 앱 서버 주소로 나오는지 확인한다. **나오기 전에 배포하면 인증서를 받지 못한다.**
+    3. `api.attacca.site`가 앱 서버 주소로 나오는지 확인한다. `https://attacca.site`가 열리는지도 본다. **나오기 전에 배포하면 인증서를 받지 못한다.**
     4. 사용자에게 확인한 뒤 `gh variable set DEPLOY_ENABLED --body true`, 이어서 `main`의 CI를 실행한다. `backend` 환경의 승인은 사용자가 누른다.
     5. HTTPS가 열리는지 확인한다. 인증서 발급은 실패해도 경고만 남으므로 직접 본다.
     6. "배포"를 `monitoring`으로 실행한다. `revision`은 방금 배포한 `main` 커밋의 전체 SHA다.
     7. [사용자] Vercel에서 같은 커밋을 Production으로 다시 배포한다.
     8. `docs/DEPLOY.md`의 "배포 후 확인"을 하고, 첫 배포의 메모리와 스왑을 잰다.
-  * 그 뒤에 정할 것(한 번에 하나씩): 메일 서비스(없으면 자체 가입과 비밀번호 재설정이 안 된다), 카카오 키, 도메인 루트(`attacca.site`) 연결, 외부 접속 확인 서비스, 브랜치 보호.
+  * 그 뒤에 정할 것(한 번에 하나씩): 메일 서비스(없으면 자체 가입과 비밀번호 재설정이 안 된다), 카카오 키, 외부 접속 확인 서비스, 브랜치 보호.
   * 아직 안 한 것: 노션 반영.
   * 남은 순서에는 git, GitHub CLI(`gh auth login`), AWS CLI만 있으면 된다.
 
