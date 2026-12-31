@@ -1,6 +1,6 @@
 # 배포
 
-> **2026-12-31 앱을 처음 배포했다.** AWS, SSM, GitHub Actions, HTTPS는 실제로 확인했다. 모니터링, Discord, 메일은 아직 확인하지 않았다.
+> **2026-12-31 앱을 처음 배포했다.** AWS, SSM, GitHub Actions, HTTPS는 실제로 확인했다. 모니터링에 지표와 로그가 들어오는 것도 확인했다. Discord와 메일은 아직 확인하지 않았다.
 >
 > 옛 운영 환경(MySQL, `.env.prod`)의 기록은 `docs/ops/2026-09-old-deployment.md`에 있다.
 
