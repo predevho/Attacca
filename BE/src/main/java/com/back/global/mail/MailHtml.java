@@ -46,7 +46,7 @@ final class MailHtml {
     static String render(Mail mail, String siteUrl) {
         String title = mail.subject().startsWith(SUBJECT_PREFIX)
                 ? mail.subject().substring(SUBJECT_PREFIX.length()) : mail.subject();
-        // 제목에 {body}가 들어 있어도 바뀌지 않게 본문을 먼저 넣지 않고 앞뒤를 나눠 붙인다.
+        // 제목이나 본문에 {title}, {body}라는 글자가 있어도 바뀌지 않게, 치환하지 않고 나눠서 이어 붙인다.
         String[] aroundTitle = PAGE.split("\\{title}");
         String[] aroundBody = aroundTitle[1].split("\\{body}");
         return aroundTitle[0] + HtmlUtils.htmlEscape(title, "UTF-8") + aroundBody[0]

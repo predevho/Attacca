@@ -148,7 +148,7 @@ bash infra/init-db.sh
 | `JWT_SECRET` | O | 32바이트 이상 무작위 값(`openssl rand -base64 48`). 바꾸면 모두 로그아웃된다 |
 | `RABBITMQ_PASSWORD` | O | 무작위 값. RabbitMQ를 처음 켤 때만 쓰이므로, 나중에 바꾸려면 RabbitMQ 안의 비밀번호도 바꿔야 한다 |
 | `CERTBOT_EMAIL` | O | 인증서 발급 계정의 이메일 |
-| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_AUTH` | | 메일 서버. `MAIL_AUTH`는 `true`로 둔다. **없으면 자체 가입과 비밀번호 재설정이 503이다** |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_AUTH` | | 메일 서버. `MAIL_AUTH`는 `true`로 둔다. **없으면 자체 가입과 비밀번호 재설정이 503이다.** Resend: 호스트 `smtp.resend.com`, 포트 `587`, 사용자 `resend`, 비밀번호는 API 키 |
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | | 카카오 로그인 |
 | `REPORT_DISCORD_WEBHOOK_URL` | | 신고가 들어오면 알릴 곳 |
 | `ADMIN_LOGIN_IDS` | | 켜질 때 관리자로 올릴 로그인 ID(쉼표로 구분) |
