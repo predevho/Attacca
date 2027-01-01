@@ -69,11 +69,12 @@ gh api repos/predevho/Attacca/actions/oidc/customization/sub --jq .sub_claim_pre
 
 ### 4. 비밀값 넣기
 
-비밀값은 Parameter Store에만 둔다. 저장소, 이미지, GitHub, Terraform 상태에 넣지 않는다. 아래처럼 넣으면 값이 명령 기록에도 남지 않는다. 목록은 "설정값"에 있다.
+비밀값은 Parameter Store에만 둔다. 저장소, 이미지, GitHub, Terraform 상태에 넣지 않는다. 아래처럼 넣으면 값이 명령 기록에도 남지 않는다. 목록은 "설정값"에 있다. 맥의 기본 셸(zsh)에서는 `read`가 달라 실패하므로 먼저 `bash`를 실행한다.
 
 ```bash
 put_secret() {
-  local value; read -rsp "$1: " value; echo
+  local value; read -rsp "$1: " value || return; echo
+  [ -n "$value" ] || { echo "값이 비어 있어 넣지 않았다."; return 1; }
   aws ssm put-parameter --name "$1" --type SecureString --overwrite --value="$value"
 }
 put_secret /attacca/app/secret/JWT_SECRET
@@ -110,6 +111,7 @@ bash infra/init-db.sh
 
 ### 7. 도메인과 Vercel
 
+1. 가비아에서 루트(`@`)의 A 레코드를 Vercel의 Domains 화면에 나오는 값으로 넣고, Vercel에서 `www`를 루트로 넘긴다(308). 채팅과 파일 올리기는 루트 주소만 허용한다.
 1. 가비아에서 `api`의 A 레코드를 앱 서버 주소로 바꾼다. 주소는 `terraform -chdir=infra/production output app_ip`로 본다. **첫 배포 전에 해야** HTTPS 인증서를 받을 수 있다.
 2. Vercel의 환경변수를 확인한다.
 
@@ -117,6 +119,7 @@ bash infra/init-db.sh
 |---|---|
 | `BE_BASE_URL` | `https://api.attacca.site` |
 | `NEXT_PUBLIC_BE_WS_URL` | `wss://api.attacca.site/ws`. 빌드할 때 들어가므로 바꾸면 다시 배포한다 |
+| `BFF_SECRET` | 앱 서버의 `BFF_SECRET`과 같은 값 |
 | `KAKAO_CLIENT_ID`, `KAKAO_REDIRECT_URI` | 카카오 로그인을 쓸 때 |
 
 실행 지역은 `FE/vercel.json`이 서울로 정한다.
@@ -149,6 +152,7 @@ bash infra/init-db.sh
 | `RABBITMQ_PASSWORD` | O | 무작위 값. RabbitMQ를 처음 켤 때만 쓰이므로, 나중에 바꾸려면 RabbitMQ 안의 비밀번호도 바꿔야 한다 |
 | `CERTBOT_EMAIL` | O | 인증서 발급 계정의 이메일 |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_AUTH` | | 메일 서버. `MAIL_AUTH`는 `true`로 둔다. **없으면 자체 가입과 비밀번호 재설정이 503이다.** Resend: 호스트 `smtp.resend.com`, 포트 `587`, 사용자 `resend`, 비밀번호는 API 키 |
+| `BFF_SECRET` | | 화면 서버가 알려 준 사용자 IP를 믿게 하는 무작위 값. Vercel의 `BFF_SECRET`과 같아야 한다. 다르거나 없으면 화면으로 들어온 사람 모두가 메일 코드의 IP별 한도 하나를 나눠 쓴다 |
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | | 카카오 로그인 |
 | `REPORT_DISCORD_WEBHOOK_URL` | | 신고가 들어오면 알릴 곳 |
 | `ADMIN_LOGIN_IDS` | | 켜질 때 관리자로 올릴 로그인 ID(쉼표로 구분) |
