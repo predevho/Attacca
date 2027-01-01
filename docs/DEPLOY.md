@@ -69,11 +69,12 @@ gh api repos/predevho/Attacca/actions/oidc/customization/sub --jq .sub_claim_pre
 
 ### 4. 비밀값 넣기
 
-비밀값은 Parameter Store에만 둔다. 저장소, 이미지, GitHub, Terraform 상태에 넣지 않는다. 아래처럼 넣으면 값이 명령 기록에도 남지 않는다. 목록은 "설정값"에 있다.
+비밀값은 Parameter Store에만 둔다. 저장소, 이미지, GitHub, Terraform 상태에 넣지 않는다. 아래처럼 넣으면 값이 명령 기록에도 남지 않는다. 목록은 "설정값"에 있다. 맥의 기본 셸(zsh)에서는 `read`가 달라 실패하므로 먼저 `bash`를 실행한다.
 
 ```bash
 put_secret() {
-  local value; read -rsp "$1: " value; echo
+  local value; read -rsp "$1: " value || return; echo
+  [ -n "$value" ] || { echo "값이 비어 있어 넣지 않았다."; return 1; }
   aws ssm put-parameter --name "$1" --type SecureString --overwrite --value="$value"
 }
 put_secret /attacca/app/secret/JWT_SECRET
@@ -110,6 +111,7 @@ bash infra/init-db.sh
 
 ### 7. 도메인과 Vercel
 
+1. 가비아에서 루트(`@`)의 A 레코드를 Vercel의 Domains 화면에 나오는 값으로 넣고, Vercel에서 `www`를 루트로 넘긴다(308). 채팅과 파일 올리기는 루트 주소만 허용한다.
 1. 가비아에서 `api`의 A 레코드를 앱 서버 주소로 바꾼다. 주소는 `terraform -chdir=infra/production output app_ip`로 본다. **첫 배포 전에 해야** HTTPS 인증서를 받을 수 있다.
 2. Vercel의 환경변수를 확인한다.
 
@@ -117,6 +119,7 @@ bash infra/init-db.sh
 |---|---|
 | `BE_BASE_URL` | `https://api.attacca.site` |
 | `NEXT_PUBLIC_BE_WS_URL` | `wss://api.attacca.site/ws`. 빌드할 때 들어가므로 바꾸면 다시 배포한다 |
+| `BFF_SECRET` | 앱 서버의 `BFF_SECRET`과 같은 값 |
 | `KAKAO_CLIENT_ID`, `KAKAO_REDIRECT_URI` | 카카오 로그인을 쓸 때 |
 
 실행 지역은 `FE/vercel.json`이 서울로 정한다.
@@ -130,7 +133,19 @@ bash infra/init-db.sh
 
 첫 배포는 되돌릴 이전 버전이 없다. 실패하면 서버에서 원인을 본다.
 
-### 9. 외부 접속 확인
+### 9. 메일 켜기 (한 번)
+
+하루 예산이 없는 옛 버전과 함께 떠 있으면 옛 버전이 예산을 넘겨 보낼 수 있다. 그래서 두 번에 나눠 배포한다.
+
+1. 메일 서비스에서 도메인을 인증한다. `BFF_SECRET`을 Vercel과 Parameter Store에 같은 값으로 넣고, **화면을 먼저** 배포한다.
+2. `MAIL_HOST` 없이 예산을 지원하는 버전을 앱 서버에 배포하고, 옛 컨테이너가 꺼질 때까지 기다린다.
+3. `MAIL_*`를 넣고 같은 버전을 다시 배포한다.
+4. 실제 메일로 코드 받기, 가입, 비밀번호 재설정까지 확인한다. **설정이 틀려도 배포와 코드 요청은 성공으로 보인다.**
+5. 메일 알림 규칙을 배포한다.
+
+되돌릴 때도 예산을 지원하는 버전까지만 되돌린다. 이전 커밋을 배포해도 설정값은 되돌아가지 않으므로, 메일이 문제면 `MAIL_HOST`를 지우고 다시 배포한다.
+
+### 10. 외부 접속 확인
 
 모니터링 서버까지 멈추면 스스로 알릴 수 없다. UptimeRobot 같은 외부 서비스 하나에 `https://api.attacca.site/api/v1/public/profile-options`와 `https://attacca.site`를 등록한다.
 
@@ -148,7 +163,8 @@ bash infra/init-db.sh
 | `JWT_SECRET` | O | 32바이트 이상 무작위 값(`openssl rand -base64 48`). 바꾸면 모두 로그아웃된다 |
 | `RABBITMQ_PASSWORD` | O | 무작위 값. RabbitMQ를 처음 켤 때만 쓰이므로, 나중에 바꾸려면 RabbitMQ 안의 비밀번호도 바꿔야 한다 |
 | `CERTBOT_EMAIL` | O | 인증서 발급 계정의 이메일 |
-| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_AUTH` | | 메일 서버. `MAIL_AUTH`는 `true`로 둔다. **없으면 자체 가입과 비밀번호 재설정이 503이다** |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_AUTH` | | 메일 서버. `MAIL_AUTH`는 `true`로 둔다. **없으면 자체 가입과 비밀번호 재설정이 503이다.** Resend: 호스트 `smtp.resend.com`, 포트 `587`, 사용자 `resend`, 비밀번호는 API 키 |
+| `BFF_SECRET` | | 화면 서버가 알려 준 사용자 IP를 믿게 하는 무작위 값. Vercel의 `BFF_SECRET`과 같아야 한다. 다르거나 없으면 화면으로 들어온 사람 모두가 메일 코드의 IP별 한도 하나를 나눠 쓴다 |
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | | 카카오 로그인 |
 | `REPORT_DISCORD_WEBHOOK_URL` | | 신고가 들어오면 알릴 곳 |
 | `ADMIN_LOGIN_IDS` | | 켜질 때 관리자로 올릴 로그인 ID(쉼표로 구분) |

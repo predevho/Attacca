@@ -5,7 +5,9 @@ import com.back.global.exception.ErrorCode;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
+import jakarta.mail.MessagingException;
 import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.MimeMessage;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -13,9 +15,10 @@ import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
+import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
 
 /**
@@ -98,19 +101,29 @@ public class SmtpMailer implements Mailer {
 
     @Override
     public Delivery deliver(Mail mail) {
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(properties.from());
-        message.setTo(mail.to());
-        message.setSubject(mail.subject());
-        message.setText(mail.text());
         try {
-            sender.send(message);
+            sender.send(compose(mail));
             return Delivery.ACCEPTED;
         } catch (MailException e) {
             failed.increment();
             // 제목과 내용에는 코드가, 예외 메시지에는 주소가 들어 있을 수 있어 예외 종류만 남긴다.
             log.error("메일을 보내지 못했습니다. 원인={}", e.getClass().getSimpleName());
             return isAddressRefused(e) ? Delivery.REFUSED : Delivery.UNAVAILABLE;
+        }
+    }
+
+    /** HTML을 보여 주지 못하는 메일 앱을 위해 글자 본문도 함께 넣는다. */
+    private MimeMessage compose(Mail mail) {
+        MimeMessage message = sender.createMimeMessage();
+        try {
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(properties.from());
+            helper.setTo(mail.to());
+            helper.setSubject(mail.subject());
+            helper.setText(mail.text(), MailHtml.render(mail, properties.siteUrl()));
+            return message;
+        } catch (MessagingException e) {
+            throw new MailPreparationException(e);
         }
     }
 
