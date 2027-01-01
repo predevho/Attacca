@@ -15,16 +15,13 @@ import static org.mockito.Mockito.verify;
 import com.back.global.exception.ErrorCode;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.mail.Address;
-import jakarta.mail.Multipart;
 import jakarta.mail.Part;
 import jakarta.mail.SendFailedException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import jakarta.mail.internet.MimeMultipart;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,10 +66,10 @@ class SmtpMailerTest {
 
         ArgumentCaptor<MimeMessage> sent = ArgumentCaptor.forClass(MimeMessage.class);
         verify(sender).send(sent.capture());
-        MimeMessageParser parts = MimeMessageParser.parse(sent.getValue());
-        assertThat(parts.types()).containsExactly("text/plain", "text/html");
-        assertThat(parts.contents().get(0)).isEqualTo("내용");
-        assertThat(parts.contents().get(1)).contains("<html", "내용");
+        MimeMultipart bodies = alternative(saved(sent.getValue()));
+        assertThat(bodies.getCount()).isEqualTo(2);
+        assertBody(bodies.getBodyPart(0), "text/plain", "내용");
+        assertBody(bodies.getBodyPart(1), "text/html", "<html");
     }
 
     @ParameterizedTest
@@ -152,25 +149,20 @@ class SmtpMailerTest {
         return new SmtpMailer(sender, new MailProperties(from, "https://test"), host, meters);
     }
 
-    /** 메일 안의 본문을 나온 순서대로 꺼낸다. */
-    private record MimeMessageParser(List<String> types, List<String> contents) {
+    private static MimeMessage saved(MimeMessage message) throws Exception {
+        message.saveChanges();
+        return message;
+    }
 
-        static MimeMessageParser parse(MimeMessage message) throws Exception {
-            message.saveChanges();
-            MimeMessageParser parser = new MimeMessageParser(new ArrayList<>(), new ArrayList<>());
-            parser.collect(message);
-            return parser;
-        }
+    /** 같은 내용의 두 형식은 multipart/alternative 안에 있어야 한다. 아니면 메일 앱이 둘 다 보여 준다. */
+    private static MimeMultipart alternative(Part part) throws Exception {
+        MimeMultipart parts = (MimeMultipart) part.getContent();
+        return part.isMimeType("multipart/alternative") ? parts : alternative(parts.getBodyPart(0));
+    }
 
-        private void collect(Part part) throws Exception {
-            if (part.getContent() instanceof Multipart parts) {
-                for (int i = 0; i < parts.getCount(); i++) {
-                    collect(parts.getBodyPart(i));
-                }
-                return;
-            }
-            types.add(new ContentType(part.getContentType()).getBaseType().toLowerCase(Locale.ROOT));
-            contents.add((String) part.getContent());
-        }
+    private static void assertBody(Part part, String type, String content) throws Exception {
+        assertThat(part.isMimeType(type)).isTrue();
+        assertThat(new ContentType(part.getContentType()).getParameter("charset")).isEqualToIgnoringCase("UTF-8");
+        assertThat((String) part.getContent()).contains(content);
     }
 }
