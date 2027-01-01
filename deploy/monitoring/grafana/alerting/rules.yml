@@ -23,7 +23,7 @@ groups:
       - uid: server-errors
         title: 서버 오류
         labels: {severity: critical}
-        annotations: {summary: "5분 동안 서버 오류(5xx)가 {{ printf \"%.0f\" $$values.A.Value }}건 났습니다."}
+        annotations: {summary: "5분 동안 서버 오류(5xx)가 {{ printf \"%.0f\" $values.A.Value }}건 났습니다."}
         for: 0s
         noDataState: OK
         execErrState: Error
@@ -45,7 +45,7 @@ groups:
       - uid: certificate
         title: 인증서 만료 임박
         labels: {severity: warning}
-        annotations: {summary: "HTTPS 인증서가 {{ printf \"%.0f\" $$values.A.Value }}일 뒤 만료됩니다. 자동 갱신이 실패하고 있습니다."}
+        annotations: {summary: "HTTPS 인증서가 {{ printf \"%.0f\" $values.A.Value }}일 뒤 만료됩니다. 자동 갱신이 실패하고 있습니다."}
         for: 1h
         noDataState: OK
         execErrState: Error
@@ -73,7 +73,7 @@ groups:
       - uid: memory
         title: 메모리 부족
         labels: {severity: warning}
-        annotations: {summary: "{{ $$labels.instance }} 서버의 메모리를 80% 넘게 쓰고 있습니다."}
+        annotations: {summary: "{{ $labels.instance }} 서버의 메모리를 80% 넘게 쓰고 있습니다."}
         for: 15m
         noDataState: NoData
         execErrState: Error
@@ -84,7 +84,7 @@ groups:
       - uid: disk
         title: 디스크 부족
         labels: {severity: warning}
-        annotations: {summary: "{{ $$labels.instance }} 서버의 디스크를 80% 넘게 쓰고 있습니다."}
+        annotations: {summary: "{{ $labels.instance }} 서버의 디스크를 80% 넘게 쓰고 있습니다."}
         for: 15m
         noDataState: NoData
         execErrState: Error
@@ -95,7 +95,7 @@ groups:
       - uid: swap
         title: 스왑 증가
         labels: {severity: warning}
-        annotations: {summary: "{{ $$labels.instance }} 서버의 스왑이 1시간 사이 200MB 넘게 늘었습니다. 메모리가 모자랍니다."}
+        annotations: {summary: "{{ $labels.instance }} 서버의 스왑이 1시간 사이 200MB 넘게 늘었습니다. 메모리가 모자랍니다."}
         for: 15m
         noDataState: OK
         execErrState: Error
