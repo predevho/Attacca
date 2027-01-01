@@ -75,7 +75,7 @@ groups:
         execErrState: Error
         condition: C
         data:
-          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 900, to: 0}, model: {instant: true, expr: "sum(increase(mail_failed_total[15m])) + (sum(mail_failed_total unless mail_failed_total offset 15m) or vector(0))"}}
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 900, to: 0}, model: {instant: true, expr: "(sum(increase(mail_failed_total[15m])) or vector(0)) + (sum(mail_failed_total unless mail_failed_total offset 15m) or vector(0))"}}
           - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0.5]}}]}}
       - uid: mail-budget
         title: 메일 하루 예산 소진
