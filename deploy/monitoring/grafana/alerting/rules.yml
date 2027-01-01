@@ -64,6 +64,29 @@ groups:
         data:
           - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 600, to: 0}, model: {instant: true, expr: "sum(increase(member_withdrawal_failed_total[1h])) + sum(increase(notification_mail_failed_total[1h])) + sum(increase(storage_cleanup_failed_total[1h]))"}}
           - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0.5]}}]}}
+      # 가입과 비밀번호 재설정 메일은 요청에 성공으로 답한 뒤에 보내므로, 실패해도 여기서만 알 수 있다.
+      - uid: mail-failed
+        title: 메일 발송 실패
+        labels: {severity: warning}
+        annotations: {summary: "15분 안에 보내지 못한 메일이 {{ printf \"%.0f\" $values.A.Value }}통 있습니다. 메일 서비스와 MAIL_ 설정을 확인해 주세요."}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 900, to: 0}, model: {instant: true, expr: "sum(increase(mail_failed_total[15m]))"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0.5]}}]}}
+      - uid: mail-budget
+        title: 메일 하루 예산 소진
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.purpose }} 메일의 하루 예산을 다 썼습니다. 오전 9시에 다시 채워집니다. 누가 많이 요청했는지 확인해 주세요."}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        condition: C
+        data:
+          - {refId: A, datasourceUid: prometheus, relativeTimeRange: {from: 900, to: 0}, model: {instant: true, expr: "sum by (purpose) (increase(mail_budget_exhausted_total[15m]))"}}
+          - {refId: C, datasourceUid: __expr__, model: {type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0.5]}}]}}
 
   - orgId: 1
     name: 서버
